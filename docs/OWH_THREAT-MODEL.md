@@ -54,7 +54,8 @@
 | T10 | OpenRouter down or slow stalls Open WebUI | `model_ids` allowlist, so the model list never contacts OpenRouter: 0.12–0.13 s with the upstream closed or unroutable, same as healthy (findings §8.3) | An `OR.` chat with an unroutable upstream can wait up to `AIOHTTP_CLIENT_TIMEOUT` (300 s); local chats are unaffected. |
 | T11 | An upgrade loses or resets the connection | stored config wins over env; recreate with `open-webui-upgrade`'s own recipe functions kept every OWH row (findings §8.2) | Only `ENABLE_PERSISTENT_CONFIG=false` would change this; nothing sets it. |
 | T12 | The key expires (2027-11-13) and `OR.` chats start failing | `set-key` and `status` warn from 30 days before `expires_at` (Phase 06); rotation steps in SECURITY.md | Nick has to run `status` (or see the failure) to notice. |
-| T13 | A bad `apply` breaks the live config | dry run, snapshot before the first write, verify after, `remove` restores only OWH's slot (ADR-0015); a full pre-OWH DB backup | Low. |
+| T14 | Web-search queries leave the laptop for every non-image chat, local ones included (Phase 07a, ADR-0027) | the query is written by the local task model and goes to DuckDuckGo only; the chat itself of a local model stays local; Web Search can be switched off per chat; `web-search off` undoes the default; image models are excluded | DuckDuckGo sees a short query derived from each prompt and the laptop's public IP. Accepted by Nick (spec amendment v5). Low-medium. |
+| T13 | A bad `apply` (or `web-search on`) breaks the live config | dry run, snapshot before the first write, verify after, `remove` restores only OWH's slot (ADR-0015); a full pre-OWH DB backup | Low. |
 
 ## 5. S6: port 8080 under host networking
 **Facts (2026-11-13 13:45 CST, read-only):** the container sets no `HOST`, so uvicorn binds `0.0.0.0:8080` while it runs. Interfaces: a Wi-Fi LAN interface, `tailscale0`, Docker bridges. `ufw` is active with `DEFAULT_INPUT_POLICY="DROP"` and no allow rule for 8080 (allow rules exist only for 53317 and Docker DNS, plus `clbr0` for another project). Open WebUI: one user (admin), `ui.enable_signup=false`, default role `pending`, `auth.enable_api_keys=false`. Whether `tailscaled`'s own `ts-input` rules accept tailnet traffic before ufw sees it could not be checked without root.
@@ -80,6 +81,7 @@
 - The key in clear text in `webui.db` and in every later volume backup (inherent to Open WebUI; S3).
 - Chats with `OR.` models go to OpenRouter and to providers that may log or train (ADR-0019).
 - Spend is bounded only by the key's limit on openrouter.ai, which Nick owns (ADR-0018).
+- Every non-image chat starts with Web Search on, so a query derived from the prompt goes to DuckDuckGo unless switched off per chat (ADR-0027, T14).
 
 ## 8. Found outside OWH's scope (reported, not changed)
 - `~/.bash_history` holds one line `ai-provider set-key sk-or-v1-…` with the **AI Provider Switch** key (a different key; the OWH key is not in it). Suggested fix for Nick: remove that line (`history -d` or edit the file), then consider rotating that key.

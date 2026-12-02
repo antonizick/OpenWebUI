@@ -5,6 +5,11 @@ All notable changes are recorded here. Format: [Keep a Changelog](https://keepac
 ## [Unreleased]
 
 ### Added
+- 2026-12-02 14:52 CST: Phase 07a, web search on by default (ADR-0027, ADR-0028): `owh-openrouter web-search on|off|status [--dry-run] [--exclude FILE]` sets Open WebUI's global model default so every non-image model starts new chats with Web Search on, fixes models whose own setting blocks it, snapshots first (`kind: "web_search"`), verifies, and undoes with `off`; `remove` also undoes it. `config/web-search-exclude.txt` lists the image models (never edited). Applied live 2026-12-02 14:43 CST: 14 models on, 5 image models off, one setting changed. DB backup `webui.db.20261202-1427.pre-websearch.bak`. Testbed rehearsal `tests/integration/test_web_search_testbed.py`; findings §9 (Open WebUI 0.13.5); spec amendment v5; user guide "Web search by default".
+
+### Changed
+- 2026-12-02 14:52 CST: `scripts/owh-testbed.sh` runs the live container's image (now v0.13.5) unless `OWH_TESTBED_IMAGE` says otherwise; it still never pulls. The whole testbed suite passes on v0.13.5.
+- 2026-12-02 14:52 CST: `remove` restores the web-search default too; `remove --snapshot` refuses a web-search snapshot.
 - 2026-11-16 15:18 CST: free, private local image generation (ADR-0026): Open WebUI's Images set to ComfyUI with RealVisXL 5 Lightning, run on P11's installed ComfyUI and started on demand by user units on `127.0.0.1:8189` (stops after 10 idle minutes; shares P11's GPU lock); picker model `Local Image (RealVisXL)`; `scripts/local-images/owh-local-images.sh install|uninstall|status`, the units and workflow in `config/local-images/`; user guide "Make images locally".
 - 2026-11-14 06:04 CST: four image-generation models in the allowlist (`google/gemini-3.1-flash-lite-image`, `google/gemini-3.1-flash-image`, `openai/gpt-5-image-mini`, `openai/gpt-5-image`; ADR-0025); user guide: "Make images" and the four models in the cheat sheet. Measured cost of one Lite picture: $0.0336.
 - 2026-11-13 18:21 CST: user guide: model cheat sheet (local Ollama and OpenRouter models: strengths, weaknesses, prices, free ones highlighted).

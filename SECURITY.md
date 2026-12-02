@@ -22,6 +22,9 @@ Keys expire (the live one on 2027-11-13). `set-key` and `status` warn from 30 da
 2. `owh-openrouter set-key`, then `owh-openrouter apply`.
 3. Revoke the old key on openrouter.ai, and delete the snapshots newer than the earliest one.
 
+## Web search (since 2026-12-02, Phase 07a)
+New chats on every non-image model start with Web Search on (ADR-0027). While it is on, the local task model writes a short search query from your prompt and Open WebUI sends it to DuckDuckGo; on an `OR.` chat the results then go to OpenRouter with the chat. A local chat's content stays local, but the query does not. Switch Web Search off in the chat's input bar for anything private, or undo the default with `owh-openrouter web-search off`. `web-search` handles no key; its snapshots (`kind: "web_search"`) hold only model settings.
+
 ## Network exposure
 Open WebUI uses host networking, so while it runs, port 8080 listens on every interface. ufw (default input DROP, no rule for 8080), the login, signup off and API keys off protect it. Nick chose to keep it that way (ADR-0021). Binding to loopback (`-e HOST=127.0.0.1`) or `sudo ufw deny 8080/tcp` are the alternatives. The full threat model is `docs/OWH_THREAT-MODEL.md`.
 

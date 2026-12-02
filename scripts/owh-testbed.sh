@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
-# owh-testbed.sh: throwaway Open WebUI v0.13.3 for OWH rehearsals (ADR-0007, ADR-0011).
+# owh-testbed.sh: throwaway Open WebUI for OWH rehearsals (ADR-0007, ADR-0011).
+#
+# The image is $OWH_TESTBED_IMAGE, else the image the live `open-webui` container runs (read
+# with `docker inspect`, so rehearsals use the live version; v0.13.5 since 2026-12-02), else
+# v0.13.3. This script never pulls: to rehearse on another version, pull it yourself first
+# (`docker pull ghcr.io/open-webui/open-webui:vX.Y.Z`) and set OWH_TESTBED_IMAGE.
 #
 #   owh-testbed.sh up       create container + volume, wait for health, create the admin
 #   owh-testbed.sh status   print container state, URL, health and admin e-mail
@@ -12,7 +17,11 @@
 # is bound to 127.0.0.1:18080 so nothing listens on other interfaces.
 set -euo pipefail
 
-IMAGE="ghcr.io/open-webui/open-webui:v0.13.3"
+FALLBACK_IMAGE="ghcr.io/open-webui/open-webui:v0.13.3"
+live_image() { docker inspect -f '{{.Config.Image}}' open-webui 2>/dev/null || true; }
+IMAGE="${OWH_TESTBED_IMAGE:-}"
+[[ -n "$IMAGE" ]] || IMAGE="$(live_image)"
+[[ -n "$IMAGE" ]] || IMAGE="$FALLBACK_IMAGE"
 NAME="owh-test-owu"
 VOLUME="owh-test-owu-data"
 PORT="${OWH_TESTBED_PORT:-18080}"
@@ -64,7 +73,8 @@ print(json.dumps({"email": sys.argv[1], "password": open(sys.argv[2]).read().str
 
 cmd_up() {
 	guard_names
-	docker image inspect "$IMAGE" >/dev/null 2>&1 || die "image $IMAGE not on disk (this script never pulls)"
+	docker image inspect "$IMAGE" >/dev/null 2>&1 ||
+		die "image $IMAGE not on disk (this script never pulls; run: docker pull $IMAGE)"
 	if exists_container; then
 		if [[ "$(docker inspect -f '{{.State.Running}}' "$NAME")" != "true" ]]; then
 			docker start "$NAME" >/dev/null
@@ -99,7 +109,7 @@ cmd_up() {
 	rm -f "$envfile"
 	wait_healthy
 	ensure_admin
-	echo "owh-testbed: up at $URL (admin $ADMIN_EMAIL, password in $PASS_FILE)"
+	echo "owh-testbed: up at $URL on $IMAGE (admin $ADMIN_EMAIL, password in $PASS_FILE)"
 }
 
 # Also run on an existing container, so an earlier `up` that timed out still gets its admin.
@@ -143,6 +153,7 @@ cmd_status() {
 	fi
 	if exists_volume; then echo "volume:    $VOLUME present"; else echo "volume:    $VOLUME absent"; fi
 	if curl -fsS -m 2 "$URL/health" >/dev/null 2>&1; then echo "health:    ok ($URL)"; else echo "health:    unreachable ($URL)"; fi
+	echo "image:     $IMAGE (OWH_TESTBED_IMAGE overrides)"
 	echo "admin:     $ADMIN_EMAIL"
 }
 
