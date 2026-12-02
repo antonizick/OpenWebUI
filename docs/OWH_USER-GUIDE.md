@@ -7,6 +7,7 @@
 ## Daily use
 - Open Open WebUI as usual (`Super+Alt+O`, or `http://127.0.0.1:8080`). The model picker lists the local Ollama models and, next to them, the twelve allowlisted OpenRouter models with an `OR.` prefix (for example `OR.anthropic/claude-sonnet-5.5`). The picker shows raw IDs, not friendly names.
 - Pick either kind per chat. Each chat goes to the backend of the model chosen; new chats still default to your local model.
+- New chats open with **Web Search on** for every non-image model (see "Web search by default").
 - **Privacy:** an `OR.` chat sends the conversation, attached files, RAG excerpts and web-search results to OpenRouter and the upstream provider, which may log or train (ADR-0019). Use a local model for anything private. Titles, tags and follow-up suggestions are always made by the local task model, so they never go to OpenRouter.
 - **Check spend:** `owh-openrouter status` shows the key's limit, usage and remaining credit, and openrouter.ai Activity shows each call. OWH sets no limit itself (ADR-0018); the key's $50/month limit is yours on openrouter.ai.
 
@@ -133,6 +134,23 @@ The DB backup taken before the live change is `~/.local/share/open-webui-backups
 
 **If no picture appears:** run `owh-local-images.sh status`. Check `journalctl --user -u owh-comfyui -n 50` for the engine log (an exit code of 75 means P11 held the GPU), and `docker logs open-webui 2>&1 | grep -i comfy` for Open WebUI's side.
 
+## Web search by default
+Since 2026-12-02 14:43 CST (Phase 07a, ADR-0027, ADR-0028), a **new chat on any non-image model opens with Web Search already on**: the local Ollama models, workspace models like `Qwen3 8B (Web)` and all eight `OR.` text models. The five image models (`OR.…-image`, `Local Image (RealVisXL)`) stay off, since a search would only slow pictures down.
+- **Per chat:** click Web Search in the input bar to switch it off (or on) for that chat. When you pick several models at once, it starts on only if all of them would.
+- **What leaves the laptop:** with Web Search on, the local task model writes a short query from your prompt and Open WebUI sends it to DuckDuckGo, even on a local model. Switch it off for anything private (SECURITY.md).
+- **New models** (an `ollama pull`, a new workspace model, a new `OR.` ID) start with it on automatically: OWH sets Open WebUI's *global model default* (Admin Settings › Models, the defaults for all models), which fills in every model that has no setting of its own.
+- **Which models count as image models:** the patterns in `config/web-search-exclude.txt` (`OR.*-image`, `OR.*-image-*`, `local-image-*`). Those models are never edited. They stay off because their own settings have Web Search switched off. If you add an image model that does not match, add a line there.
+
+```
+owh-openrouter web-search status            # global default, and per model: own setting, new chat on/off, excluded
+owh-openrouter web-search on --dry-run      # what would change
+owh-openrouter web-search on                # snapshot, write, verify; a re-run changes nothing
+owh-openrouter web-search off               # put back exactly what `on` changed (from its snapshots)
+```
+Run them in a terminal window (hidden password prompt). `on` also fixes a non-image model whose own settings would keep it off (its own Default Features list without Web Search, or the Web Search capability unticked). If you later turn Web Search off for one model on purpose in its own settings, `on` would turn it back on; leave `on` alone afterwards, or add that model to the exclusion file.
+
+The DB backup taken before the live change is `~/.local/share/open-webui-backups/webui.db.20261202-1427.pre-websearch.bak` (0600; same backup command as in "What was run on the live instance" below).
+
 ## Add or remove a model
 1. Edit `config/openrouter-models.txt` in the main checkout (one OpenRouter ID per line, `#` comments allowed). Find IDs and prices with `owh-openrouter models --search TEXT`.
 2. `owh-openrouter models` (unknown IDs are flagged, exit 1), then `owh-openrouter apply --dry-run`, then `owh-openrouter apply`, all in a terminal window. Refresh the browser tab; no restart is needed.
@@ -242,11 +260,13 @@ Do this before `expires_at` (the live key expires 2027-11-13; `status` warns fro
 | `status` warns about expiry | Rotate the key (§7); the live one expires 2027-11-13. |
 | `apply` exits 5 | A partial change. Run `owh-openrouter remove`, then `apply` again. |
 | The launcher fails after the repo moved | `make install` hard-codes the directory it ran from. Run it again from the main checkout. |
+| A new chat starts with Web Search off on a text model | Reload the tab. Run `owh-openrouter web-search status`: if the model is "not as wanted", run `web-search on`. If you combined it with an image model, that is expected. |
+| `web-search on` exits 5 | A partial change. Run `owh-openrouter web-search off`, then `on` again. |
 | The setup vanished after an Open WebUI upgrade | It should not: it is stored in the volume and survives `open-webui-upgrade` (findings §8.2). Run `status`, then `apply`. |
 
 ## Full undo
 Do as much as you want, in this order:
-1. `owh-openrouter remove`: restores the connection slot, the OpenAI on/off switch and the cloud task model (surgical, ADR-0015).
+1. `owh-openrouter remove`: restores the connection slot, the OpenAI on/off switch and the cloud task model (surgical, ADR-0015), then the web-search default (as `web-search off` does). To undo only web search, run `owh-openrouter web-search off`.
 2. `owh-openrouter remove --delete-key`: also deletes `~/.config/owh/openrouter.key`. Then revoke the key on openrouter.ai.
 3. `make uninstall` (from the main checkout): removes `~/.local/bin/owh-openrouter`.
 4. Last resort: restore the pre-OWH database backup (see "Full restore" below). This discards chats made since 2026-11-13 12:58 CST.
@@ -258,8 +278,8 @@ Do as much as you want, in this order:
 | `--openrouter-url URL` | default `https://openrouter.ai/api/v1`; https unless it is a loopback URL (tests) |
 | `--state-dir`, `--config-dir` | default `~/.local/state/owh`, `~/.config/owh` |
 | `--timeout S` | seconds per request (default 15) |
-| `--json` | machine-readable output (`models`, `status`) |
-| `--email`, `--password-stdin` | admin login for `apply`, `status`, `remove`; `--password-stdin` reads one line from stdin (for scripts) |
+| `--json` | machine-readable output (`models`, `status`, `web-search status`) |
+| `--email`, `--password-stdin` | admin login for `apply`, `status`, `remove`, `web-search`; `--password-stdin` reads one line from stdin (for scripts) |
 
 Global options go **before** the command: `owh-openrouter --webui-url http://127.0.0.1:18080 apply`.
 
@@ -269,7 +289,7 @@ Global options go **before** the command: `owh-openrouter --webui-url http://127
 - 2 usage;
 - 3 refused (remote URL, open permissions, key already stored, no snapshot);
 - 4 failed, nothing changed;
-- 5 failed after a partial change (run `owh-openrouter remove`).
+- 5 failed after a partial change (run `owh-openrouter remove`, or `web-search off` after a failed `web-search on`).
 
 ## Where things are
 | What | Where |
@@ -278,3 +298,5 @@ Global options go **before** the command: `owh-openrouter --webui-url http://127
 | Snapshots | `~/.local/state/owh/snapshots/*.json` (0600; the prior connection config, so the prior key if there was one; the live one holds none, ADR-0022) |
 | Action log | `~/.local/state/owh/owh.log` (one line per run, no secrets) |
 | Allowlist | `config/openrouter-models.txt` in the repo |
+| Web-search image exclusions | `config/web-search-exclude.txt` in the repo |
+| Web-search snapshots | `~/.local/state/owh/snapshots/*.json` with `"kind": "web_search"` (0600; the prior global default and each edited model's prior settings, no key) |

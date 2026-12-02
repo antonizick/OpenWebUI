@@ -83,3 +83,9 @@ Verified against Open WebUI v0.13.3 and OpenRouter's live API; evidence is in `d
 - **S3 (clarified).** Pre-apply snapshots hold the *prior* connection config, so they hold a key only if one was configured before; the live one holds none. Retention: keep the earliest snapshot per Open WebUI, delete later ones by hand after a rotation (ADR-0022).
 - **Key expiry (new).** `set-key` and `status` warn when `expires_at` is 30 days away or less (ADR-0023).
 
+#### 3.9 Amendments v5 (2026-12-02 14:51 CST, Phase 07a)
+- **S4 (exception stated).** New chats on every non-image model, local ones included, start with Web Search on (ADR-0027). With it on, a search query (written by the local task model, ADR-0005) goes to DuckDuckGo, and the results go into the chat's context, so they also go to OpenRouter on an `OR.` chat. The chat content itself of a local chat still stays local. Web search can be switched off per chat, and `owh-openrouter web-search off` undoes the default.
+- **R4 (unchanged).** The default model stays local; `DEFAULT_MODELS`, `DEFAULT_PINNED_MODELS` and `MODEL_ORDER_LIST` are never changed by `web-search`.
+- **New command.** `owh-openrouter web-search on|off|status [--dry-run] [--exclude FILE]` over the admin API (ADR-0028); image models are those matching `config/web-search-exclude.txt`. `remove` also restores the web-search default.
+- **Version.** The live Open WebUI is v0.13.5; the testbed follows the live image (findings §9.1).
+
