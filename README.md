@@ -11,12 +11,12 @@ Local (Ollama) models stay on the laptop. A chat with an OpenRouter model (shown
 | Command | What it does |
 |---|---|
 | `owh-openrouter set-key [--from-file F] [--force]` | Read the dedicated key at a hidden prompt, check its format and validate it live (`GET /api/v1/key`), then store it in `~/.config/owh/openrouter.key` (0600) |
-| `owh-openrouter models [--search TEXT] [--json]` | Show the allowlisted models with live prices ($/M in/out) and flag unknown IDs (exit 1). `--search` searches all OpenRouter models |
-| `owh-openrouter apply [--dry-run] [--task-model ID]` | Sign in as admin and write the OpenRouter connection (prefix `OR`, `model_ids` = allowlist) and a local task model. Saves a snapshot before writing, then verifies. A re-run is a no-op |
+| `owh-openrouter models [--search TEXT] [--allowlist F] [--json]` | Show the allowlisted models with live prices ($/M in/out) and flag unknown IDs (exit 1). `--search` searches all OpenRouter models |
+| `owh-openrouter apply [--dry-run] [--task-model ID] [--allowlist F]` | Sign in as admin and write the OpenRouter connection (prefix `OR`, `model_ids` = allowlist) and a local task model. Saves a snapshot before writing, then verifies. A re-run is a no-op |
 | `owh-openrouter status [--json] [--no-login]` | Read-only: version, connections (keys redacted), task model, picker counts, key limit/usage/expiry (warns 30 days ahead), snapshots |
-| `owh-openrouter remove [--snapshot F] [--delete-key]` | Restore what OWH changed from the earliest snapshot of this Open WebUI, then verify. The snapshot is kept |
+| `owh-openrouter remove [--snapshot F] [--delete-key] [--yes]` | Restore what OWH changed from the earliest snapshot of this Open WebUI, then verify. The snapshot is kept. `--delete-key` asks first; `--yes` skips the question |
 
-Global options go before the command (`--webui-url`, `--openrouter-url`, `--state-dir`, `--config-dir`, `--timeout`, `--json`, `--allow-remote`). `apply`, `status` and `remove` take `--email` and `--password-stdin`.
+Global options go before the command (`--webui-url`, `--openrouter-url`, `--state-dir`, `--config-dir`, `--timeout`, `--json`, `--allow-remote`). `apply`, `status` and `remove` take `--email` and `--password-stdin`. `--allowlist` defaults to `config/openrouter-models.txt` in the repo.
 
 **Exit codes:** 0 ok, 1 validation, 2 usage, 3 refused, 4 failed (nothing changed), 5 failed after a partial change (run `remove`).
 
@@ -26,12 +26,14 @@ Full walkthrough: [`docs/OWH_USER-GUIDE.md`](docs/OWH_USER-GUIDE.md).
 ```
 uv sync        # create .venv from uv.lock (dev tools only; the tool has no runtime dependencies)
 make check     # pytest (coverage gate 90 %), ruff check, ruff format --check, shellcheck, gitleaks
-make test-testbed   # OWH_TESTBED=1: apply -> no-op apply -> remove on a throwaway Open WebUI (about 45 s)
+make test-testbed   # OWH_TESTBED=1, throwaway Open WebUI: apply -> no-op apply -> remove; container recreate, offline and 402 checks
 uv run owh-openrouter --help
 ```
 `make check` needs `shellcheck` and `gitleaks` on `PATH`. Run `git config core.hooksPath scripts/git-hooks` once per clone. `make install` writes the launcher `~/.local/bin/owh-openrouter` (an OS modification, installed in Phase 05; run it from the main checkout).
 
 Rehearsals use a throwaway Open WebUI: `scripts/owh-testbed.sh up|status|token|down|reset` (container `owh-test-owu`, volume `owh-test-owu-data`, `http://127.0.0.1:18080`; `down` removes the container, volume and its state dir). It never touches the live `open-webui`.
+
+`make test-testbed` needs Docker with the v0.13.3 image already on disk. The recreate, offline and 402 test also needs `jq` and Ollama with `qwen3:4b-instruct`, and is skipped if `~/.local/bin/open-webui-upgrade` is not installed.
 
 ## Licence
 MIT, see [`LICENSE`](LICENSE). Open WebUI and OpenRouter are separate products with their own terms ([`NOTICE`](NOTICE)).
