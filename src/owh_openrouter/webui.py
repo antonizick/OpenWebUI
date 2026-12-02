@@ -1,6 +1,11 @@
-"""Open WebUI 0.13.3 admin API client (endpoints in docs/OWH_FINDINGS.md §2 and §4)."""
+"""Open WebUI admin API client (endpoints in docs/OWH_FINDINGS.md §2, §4 and §9).
+
+Built on 0.13.3; the models-config and per-model calls were verified on 0.13.5 (Phase 07a).
+"""
 
 from __future__ import annotations
+
+from urllib.parse import urlencode
 
 from . import net
 from .secrets import register
@@ -12,6 +17,18 @@ OPENAI_FIELDS = (
     "OPENAI_API_KEYS",
     "OPENAI_API_CONFIGS",
 )
+# POST /api/v1/configs/models writes every field it is given, including null, so the body
+# always carries all five as read (findings §9.2): a missing DEFAULT_PINNED_MODELS is wiped.
+MODELS_CONFIG_FIELDS = (
+    "DEFAULT_MODELS",
+    "DEFAULT_PINNED_MODELS",
+    "MODEL_ORDER_LIST",
+    "DEFAULT_MODEL_METADATA",
+    "DEFAULT_MODEL_PARAMS",
+)
+# ModelForm fields sent back on a per-model update (findings §9.3). `is_active` and
+# `access_grants` are left out on purpose: omitted, Open WebUI keeps the stored values.
+MODEL_FORM_FIELDS = ("id", "base_model_id", "name", "meta", "params")
 
 
 class WebUI:
@@ -56,6 +73,43 @@ class WebUI:
     def update_task_config(self, config: dict) -> dict:
         # The whole object: a partial body is a 422 (findings §4).
         body = self._call("POST", "/api/v1/tasks/config/update", config)
+        return dict(body) if isinstance(body, dict) else {}
+
+    def get_models_config(self) -> dict:
+        body = self._call("GET", "/api/v1/configs/models")
+        if not isinstance(body, dict) or any(f not in body for f in MODELS_CONFIG_FIELDS):
+            raise net.HttpError(self.base_url, 200, "models config answer is missing fields")
+        return {f: body[f] for f in MODELS_CONFIG_FIELDS}
+
+    def update_models_config(self, config: dict) -> dict:
+        missing = [f for f in MODELS_CONFIG_FIELDS if f not in config]
+        if missing:
+            # A partial body would null the missing fields (the pinned models, the order).
+            raise ValueError(f"models config body is missing {', '.join(missing)}")
+        body = self._call(
+            "POST", "/api/v1/configs/models", {f: config[f] for f in MODELS_CONFIG_FIELDS}
+        )
+        return dict(body) if isinstance(body, dict) else {}
+
+    def get_model(self, model_id: str) -> dict | None:
+        """The model's own row (workspace model or base-model override), or None if it has none."""
+        try:
+            body = self._call("GET", "/api/v1/models/model?" + urlencode({"id": model_id}))
+        except net.HttpError as e:
+            if e.status == 404:
+                return None
+            raise
+        return dict(body) if isinstance(body, dict) else None
+
+    def update_model(self, row: dict, meta: dict) -> dict:
+        """Write `meta` to a model's row, sending the rest of its form back unchanged."""
+        if row.get("write_access") is False:
+            # Without write access the GET strips `params`; sending that back would wipe them.
+            raise net.HttpError(self.base_url, 403, f"no write access to model {row.get('id')}")
+        form = {f: row.get(f) for f in MODEL_FORM_FIELDS}
+        form["meta"] = meta
+        form["params"] = form["params"] or {}
+        body = self._call("POST", "/api/v1/models/model/update", form)
         return dict(body) if isinstance(body, dict) else {}
 
     def list_models(self) -> list[dict]:

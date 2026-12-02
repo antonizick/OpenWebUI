@@ -41,3 +41,18 @@ def test_filter_by_webui_url(tmp_path):
     assert snapshot.all_paths(tmp_path, "http://127.0.0.1:18080/") == [bed]
     assert snapshot.earliest(tmp_path, "http://127.0.0.1:8080") == live
     assert snapshot.earliest(tmp_path, "http://localhost:8080") is None
+
+
+def test_kinds(tmp_path):
+    url = "http://127.0.0.1:8080"
+    ws_before = {"default_metadata": {}, "models": {}}
+    w = snapshot.save(tmp_path, {"kind": "web_search", "before": ws_before, "webui_url": url})
+    a = snapshot.save(tmp_path, {"before": {}, "webui_url": url})
+    assert snapshot.earliest(tmp_path, url) == a  # apply is the default kind
+    assert snapshot.earliest(tmp_path, url, snapshot.WEB_SEARCH) == w
+    assert snapshot.all_paths(tmp_path, url) == [w, a]
+    assert snapshot.kind_of(snapshot.load(w)) == "web_search"
+    assert snapshot.kind_of(snapshot.load(a)) == "apply"
+    bad = snapshot.save(tmp_path, {"kind": "web_search", "before": {"models": {}}})
+    with pytest.raises(ValueError, match="web-search snapshot"):
+        snapshot.load(bad)
