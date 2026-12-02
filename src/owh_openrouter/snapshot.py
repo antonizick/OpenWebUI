@@ -4,6 +4,10 @@ A snapshot holds the whole OpenAI connection config (with keys, so the file is 0
 directory) and the whole task config as Open WebUI returned them, plus where OWH put its
 connection (`slot`, `mode`) and which Open WebUI it was (`webui_url`), so a testbed
 rehearsal's snapshot is never used to "restore" the live instance.
+
+`web-search on` writes snapshots of `kind` "web_search" (Phase 07a): the prior global
+`DEFAULT_MODEL_METADATA` and the prior `meta` of every model it edits. Older snapshots have no
+`kind` and are `apply` snapshots.
 """
 
 from __future__ import annotations
@@ -16,6 +20,8 @@ from pathlib import Path
 from .paths import check_private, ensure_private_dir
 
 VERSION = 1
+APPLY = "apply"
+WEB_SEARCH = "web_search"
 
 
 def directory(state_dir: Path) -> Path:
@@ -37,25 +43,36 @@ def save(state_dir: Path, data: dict) -> Path:
     return path
 
 
-def all_paths(state_dir: Path, webui_url: str | None = None) -> list[Path]:
-    """Snapshots, oldest first; with `webui_url`, only those taken of that Open WebUI."""
+def all_paths(state_dir: Path, webui_url: str | None = None, kind: str | None = None) -> list[Path]:
+    """Snapshots, oldest first; filtered by the Open WebUI they were taken of and by kind."""
     d = directory(state_dir)
     paths = sorted(d.glob("*.json")) if d.is_dir() else []
-    if webui_url is None:
-        return paths
-    return [p for p in paths if _webui_url(p) == webui_url.rstrip("/")]
+    out = []
+    for p in paths:
+        url, k = _header(p)
+        if webui_url is not None and url != webui_url.rstrip("/"):
+            continue
+        if kind is not None and k != kind:
+            continue
+        out.append(p)
+    return out
 
 
-def earliest(state_dir: Path, webui_url: str | None = None) -> Path | None:
-    paths = all_paths(state_dir, webui_url)
+def earliest(state_dir: Path, webui_url: str | None = None, kind: str = APPLY) -> Path | None:
+    paths = all_paths(state_dir, webui_url, kind)
     return paths[0] if paths else None
 
 
-def _webui_url(path: Path) -> str | None:
+def kind_of(data: dict) -> str:
+    return str(data.get("kind") or APPLY)
+
+
+def _header(path: Path) -> tuple[str | None, str | None]:
     try:
-        return str(json.loads(path.read_text(encoding="utf-8")).get("webui_url", "")).rstrip("/")
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return str(data.get("webui_url", "")).rstrip("/"), kind_of(data)
     except (OSError, ValueError, AttributeError):
-        return None
+        return None, None
 
 
 def load(path: Path) -> dict:
@@ -63,4 +80,9 @@ def load(path: Path) -> dict:
     data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict) or data.get("version") != VERSION or "before" not in data:
         raise ValueError(f"{path} is not an OWH snapshot")
+    before = data["before"]
+    if kind_of(data) == WEB_SEARCH and not (
+        isinstance(before, dict) and "default_metadata" in before and "models" in before
+    ):
+        raise ValueError(f"{path} is not a complete web-search snapshot")
     return data

@@ -15,11 +15,24 @@ import warnings
 from datetime import datetime
 from pathlib import Path
 
-from . import __version__, allowlist, net, openrouter, paths, plan, secrets, snapshot, webui
+from . import (
+    __version__,
+    allowlist,
+    net,
+    openrouter,
+    paths,
+    plan,
+    secrets,
+    snapshot,
+    websearch,
+    webui,
+)
 from .errors import OK, VALIDATION, Failed, OwhError, PartialFailure, Refused, ValidationError
 from .secrets import redact, scrub
 
-REPO_ALLOWLIST = Path(__file__).resolve().parents[2] / "config" / "openrouter-models.txt"
+REPO_CONFIG = Path(__file__).resolve().parents[2] / "config"
+REPO_ALLOWLIST = REPO_CONFIG / "openrouter-models.txt"
+REPO_WS_EXCLUDE = REPO_CONFIG / "web-search-exclude.txt"
 
 
 class Ctx:
@@ -480,55 +493,28 @@ def cmd_status(ctx: Ctx) -> int:
 
 
 def cmd_remove(ctx: Ctx) -> int:
+    """Restore what `apply` changed, then what `web-search on` changed (if it ran)."""
     a = ctx.args
     target = ctx.webui_url
     path = Path(a.snapshot) if a.snapshot else snapshot.earliest(ctx.state_dir, target)
-    if path is None:
+    ws_paths = snapshot.all_paths(ctx.state_dir, target, snapshot.WEB_SEARCH)
+    if path is None and not ws_paths:
         where = snapshot.directory(ctx.state_dir)
         raise Refused(f"no OWH snapshot of {target} in {where}; nothing to restore")
-    try:
-        snap = snapshot.load(path)
-    except paths.PermissionProblem as e:
-        raise Refused(str(e)) from None
-    except (OSError, ValueError) as e:
-        raise ValidationError(f"cannot use snapshot {path}: {e}") from None
-    if str(snap.get("webui_url", "")).rstrip("/") != target:
-        raise Refused(f"snapshot {path.name} was taken of {snap.get('webui_url')}, not {target}")
-    say(f"restoring from snapshot {path}")
+    snap = None
+    if path is not None:
+        snap = load_snapshot(path, target)
+        if snapshot.kind_of(snap) != snapshot.APPLY:
+            raise ValidationError(f"{path.name} is a web-search snapshot, not an apply snapshot")
+    ws_snaps = [load_snapshot(p, target) for p in ws_paths]
     ui = signin(ctx)
-    try:
-        openai = ui.get_connection_config()
-        tasks = ui.get_task_config()
-    except (net.HttpError, net.Unreachable) as e:
-        raise Failed(f"reading the Open WebUI config failed: {e}") from None
-    o_after, t_after, notes = plan.plan_remove(openai, tasks, snap)
-    for n in notes:
-        say(n)
-    lines = plan.diff(plan.view(openai, tasks), plan.view(o_after, t_after))
-    written = False
-    if lines or o_after != openai or t_after != tasks:
-        say("\nchanges:")
-        for line in lines:
-            say(f"  {line}")
-        try:
-            if o_after != openai:
-                ui.update_connection_config(o_after)
-                written = True
-            if t_after != tasks:
-                ui.update_task_config(t_after)
-                written = True
-            got_o, got_t = ui.get_connection_config(), ui.get_task_config()
-        except (net.HttpError, net.Unreachable) as e:
-            if written:
-                raise PartialFailure(f"remove failed half-way: {e}. Run it again.") from None
-            raise Failed(f"remove failed, nothing changed: {e}") from None
-        if got_o != o_after or got_t != t_after:
-            raise PartialFailure("Open WebUI does not show the restored values; run remove again")
-        say(f"restored; the snapshot is kept at {path}")
-        ctx.detail = f"restored from {path.name}"
-    else:
-        say("nothing to restore; Open WebUI already has the snapshot's values")
-        ctx.detail = "no-op"
+    details = []
+    if snap is not None and path is not None:
+        details.append(restore_apply(ctx, ui, path, snap))
+    if ws_snaps:
+        say("")
+        details.append(restore_web_search(ctx, ui, ws_paths, ws_snaps))
+    ctx.detail = "; ".join(details)
 
     if a.delete_key and ctx.key_path.exists():
         if confirm(f"Delete the stored key file {ctx.key_path}?", a):
@@ -540,12 +526,311 @@ def cmd_remove(ctx: Ctx) -> int:
     return OK
 
 
+def load_snapshot(path: Path, target: str) -> dict:
+    try:
+        snap = snapshot.load(path)
+    except paths.PermissionProblem as e:
+        raise Refused(str(e)) from None
+    except (OSError, ValueError) as e:
+        raise ValidationError(f"cannot use snapshot {path}: {e}") from None
+    if str(snap.get("webui_url", "")).rstrip("/") != target:
+        raise Refused(f"snapshot {path.name} was taken of {snap.get('webui_url')}, not {target}")
+    return snap
+
+
+def restore_apply(ctx: Ctx, ui: webui.WebUI, path: Path, snap: dict) -> str:
+    say(f"restoring the connection and task model from snapshot {path}")
+    try:
+        openai = ui.get_connection_config()
+        tasks = ui.get_task_config()
+    except (net.HttpError, net.Unreachable) as e:
+        raise Failed(f"reading the Open WebUI config failed: {e}") from None
+    o_after, t_after, notes = plan.plan_remove(openai, tasks, snap)
+    for n in notes:
+        say(n)
+    lines = plan.diff(plan.view(openai, tasks), plan.view(o_after, t_after))
+    if not (lines or o_after != openai or t_after != tasks):
+        say("nothing to restore; Open WebUI already has the snapshot's values")
+        return "no-op"
+    say("\nchanges:")
+    for line in lines:
+        say(f"  {line}")
+    written = False
+    try:
+        if o_after != openai:
+            ui.update_connection_config(o_after)
+            written = True
+        if t_after != tasks:
+            ui.update_task_config(t_after)
+            written = True
+        got_o, got_t = ui.get_connection_config(), ui.get_task_config()
+    except (net.HttpError, net.Unreachable) as e:
+        if written:
+            raise PartialFailure(f"remove failed half-way: {e}. Run it again.") from None
+        raise Failed(f"remove failed, nothing changed: {e}") from None
+    if got_o != o_after or got_t != t_after:
+        raise PartialFailure("Open WebUI does not show the restored values; run remove again")
+    say(f"restored; the snapshot is kept at {path}")
+    return f"restored from {path.name}"
+
+
+# --- web search (Phase 07a, ADR-0027, ADR-0028) -------------------------------------------
+
+
+def load_ws_patterns(ctx: Ctx) -> list[str]:
+    path = Path(getattr(ctx.args, "exclude", None) or REPO_WS_EXCLUDE)
+    try:
+        return websearch.load_patterns(path)
+    except OSError as e:
+        raise ValidationError(f"web-search exclusion list {path}: {e.strerror}") from None
+
+
+def read_ws_state(ui: webui.WebUI) -> tuple[dict, list[dict], dict[str, dict]]:
+    """The models config, the model list and every model's own row (where it has one)."""
+    try:
+        config = ui.get_models_config()
+        models = ui.list_models()
+        rows = {}
+        for m in models:
+            if websearch.has_row(m):
+                row = ui.get_model(str(m["id"]))
+                if row is not None:
+                    rows[str(m["id"])] = row
+    except (net.HttpError, net.Unreachable) as e:
+        raise Failed(f"reading the Open WebUI models config failed: {e}") from None
+    return config, models, rows
+
+
+def write_ws_plan(ui: webui.WebUI, config: dict, p: websearch.WebSearchPlan) -> bool:
+    """Write the plan. Returns True if anything was written before an error (re-raised)."""
+    written = False
+    try:
+        if p.default_changes:
+            ui.update_models_config({**config, "DEFAULT_MODEL_METADATA": p.default_after})
+            written = True
+        for e in p.edits:
+            ui.update_model(e.row, e.meta_after)
+            written = True
+    except (net.HttpError, net.Unreachable) as e:
+        e.written = written  # type: ignore[attr-defined]
+        raise
+    return written
+
+
+def check_ws_written(
+    ui: webui.WebUI, config: dict, p: websearch.WebSearchPlan
+) -> tuple[dict, list[dict], dict[str, dict], list[str]]:
+    """Re-read everything and list what does not match the plan."""
+    config2, models2, rows2 = read_ws_state(ui)
+    problems = []
+    want = {**config, "DEFAULT_MODEL_METADATA": p.default_after}
+    for f in webui.MODELS_CONFIG_FIELDS:
+        if config2.get(f) != want.get(f):
+            problems.append(f"{f} is {config2.get(f)!r}, expected {want.get(f)!r}")
+    for e in p.edits:
+        got = (rows2.get(e.id) or {}).get("meta") or {}
+        for k in (websearch.DFI, websearch.CAPS):
+            if got.get(k) != e.meta_after.get(k):
+                problems.append(f"model {e.id}: {k} is {got.get(k)!r}")
+    return config2, models2, rows2, problems
+
+
+def show_ws_plan(p: websearch.WebSearchPlan) -> list[str]:
+    for n in p.notes:
+        say(n)
+    lines = plan.diff(*websearch.views(p))
+    if lines:
+        say("\nchanges:")
+        for line in lines:
+            say(f"  {line}")
+    return lines
+
+
+def ws_rows(models: list[dict], rows: dict[str, dict], patterns: list[str]) -> list[dict]:
+    out = []
+    for m in models:
+        mid = str(m.get("id", ""))
+        row = rows.get(mid)
+        own = (row.get("meta") or {}) if row else None
+        out.append(
+            {
+                "id": mid,
+                "own": "-" if own is None else _own(own),
+                "starts": "on" if websearch.starts_on(websearch.effective_meta(m)) else "off",
+                "excluded": websearch.is_excluded(mid, patterns),
+                "x": "image" if websearch.is_excluded(mid, patterns) else "",
+            }
+        )
+    return out
+
+
+def _own(meta: dict) -> str:
+    dfi = meta.get(websearch.DFI)
+    cap = (meta.get(websearch.CAPS) or {}).get(websearch.FEATURE)
+    parts = ["(unset)" if dfi is None else ",".join(dfi) or "(empty)"]
+    if cap is not None:
+        parts.append(f"cap={'on' if cap else 'off'}")
+    return " ".join(parts)
+
+
+def cmd_web_search(ctx: Ctx) -> int:
+    a = ctx.args
+    _ = ctx.webui_url
+    patterns = load_ws_patterns(ctx)
+    if a.action == "status":
+        return ws_status(ctx, patterns)
+    if a.action == "on":
+        return ws_on(ctx, patterns)
+    return ws_off(ctx)
+
+
+def ws_status(ctx: Ctx, patterns: list[str]) -> int:
+    ui = signin(ctx)
+    config, models, rows = read_ws_state(ui)
+    table = ws_rows(models, rows, patterns)
+    default = config.get("DEFAULT_MODEL_METADATA")
+    snaps = snapshot.all_paths(ctx.state_dir, ui.base_url, snapshot.WEB_SEARCH)
+    wrong = [
+        r["id"] for r in table if (r["starts"] == "on") == r["excluded"]
+    ]  # non-image off, or image on
+    if ctx.args.json:
+        say(
+            json.dumps(
+                {
+                    "default_metadata": default,
+                    "models": table,
+                    "not_as_wanted": wrong,
+                    "snapshots": [str(p) for p in snaps],
+                },
+                indent=2,
+            )
+        )
+    else:
+        dfi = (default or {}).get(websearch.DFI) if isinstance(default, dict) else None
+        say(f"global default defaultFeatureIds: {dfi!r}")
+        print_table(
+            table,
+            [("id", "Model"), ("own", "Own setting"), ("starts", "New chat"), ("x", "Excluded")],
+        )
+        if wrong:
+            say(f"\nnot as wanted ({len(wrong)}): {', '.join(wrong)} (run `web-search on`)")
+        else:
+            say("\nevery non-image model starts with web search on; image models start off")
+        say(f"web-search snapshots: {len(snaps)}")
+    ctx.detail = f"wrong={len(wrong)}"
+    return OK
+
+
+def ws_on(ctx: Ctx, patterns: list[str]) -> int:
+    ui = signin(ctx)
+    config, models, rows = read_ws_state(ui)
+    p = websearch.plan_on(config, models, rows, patterns)
+    show_ws_plan(p)
+    if not p.changes:
+        say("web search is already on by default; nothing written")
+        ctx.detail = "no-op"
+        return OK
+    if ctx.args.dry_run:
+        say("\ndry run: nothing written")
+        ctx.detail = "dry-run"
+        return OK
+    off_before = {
+        str(m["id"])
+        for m in models
+        if not websearch.starts_on(websearch.effective_meta(m))
+        and websearch.is_excluded(str(m["id"]), patterns)
+    }
+    snap = snapshot.save(
+        ctx.state_dir,
+        {
+            "kind": snapshot.WEB_SEARCH,
+            "webui_url": ui.base_url,
+            "before": {
+                "default_metadata": p.default_before,
+                "models": {e.id: e.meta_before for e in p.edits},
+            },
+        },
+    )
+    say(f"\nsnapshot of the prior values: {snap}")
+    try:
+        write_ws_plan(ui, config, p)
+        _, models2, _, problems = check_ws_written(ui, config, p)
+    except (net.HttpError, net.Unreachable) as e:
+        if getattr(e, "written", True):
+            raise PartialFailure(
+                f"web-search on failed after a partial change: {e}. Run "
+                f"`owh-openrouter web-search off` to restore (snapshot {snap.name})"
+            ) from None
+        raise Failed(f"web-search on failed, nothing changed: {e}") from None
+    for m in models2:
+        mid = str(m.get("id", ""))
+        on = websearch.starts_on(websearch.effective_meta(m))
+        if websearch.is_excluded(mid, patterns):
+            if on and mid in off_before:
+                problems.append(f"image model {mid} now starts with web search on")
+        elif not on:
+            problems.append(f"{mid} still starts with web search off")
+    if problems:
+        for line in problems:
+            warn(f"  {line}")
+        raise PartialFailure(
+            "Open WebUI does not show the expected result. Run `owh-openrouter web-search "
+            f"status`, then `web-search off` to restore (snapshot {snap.name})"
+        )
+    n = sum(not websearch.is_excluded(str(m.get("id", "")), patterns) for m in models2)
+    say(f"web search on by default: {n} models start with it on, image models stay off")
+    ctx.detail = f"on edits={len(p.edits)} snapshot={snap.name}"
+    return OK
+
+
+def ws_off(ctx: Ctx) -> int:
+    target = ctx.webui_url
+    paths_ = snapshot.all_paths(ctx.state_dir, target, snapshot.WEB_SEARCH)
+    if not paths_:
+        where = snapshot.directory(ctx.state_dir)
+        raise Refused(f"no web-search snapshot of {target} in {where}; nothing to restore")
+    snaps = [load_snapshot(p, target) for p in paths_]
+    ui = signin(ctx)
+    ctx.detail = restore_web_search(ctx, ui, paths_, snaps)
+    return OK
+
+
+def restore_web_search(ctx: Ctx, ui: webui.WebUI, paths_: list[Path], snaps: list[dict]) -> str:
+    say(f"restoring the web-search defaults from {len(paths_)} snapshot(s), first {paths_[0]}")
+    default_before, models_before = websearch.merge_snapshots(snaps)
+    config, _, rows = read_ws_state(ui)
+    p = websearch.plan_off(config, rows, default_before, models_before)
+    show_ws_plan(p)
+    if not p.changes:
+        say("nothing to restore; Open WebUI already has the snapshot's web-search values")
+        return "web-search no-op"
+    if getattr(ctx.args, "dry_run", False):
+        say("\ndry run: nothing written")
+        return "web-search dry-run"
+    try:
+        write_ws_plan(ui, config, p)
+        *_, problems = check_ws_written(ui, config, p)
+    except (net.HttpError, net.Unreachable) as e:
+        if getattr(e, "written", True):
+            raise PartialFailure(
+                f"restoring web search failed half-way: {e}. Run it again."
+            ) from None
+        raise Failed(f"restoring web search failed, nothing changed: {e}") from None
+    if problems:
+        for line in problems:
+            warn(f"  {line}")
+        raise PartialFailure("Open WebUI does not show the restored web-search values; run again")
+    say("web-search defaults restored; the snapshots are kept")
+    return f"web-search restored ({len(p.edits)} models)"
+
+
 COMMANDS = {
     "set-key": cmd_set_key,
     "models": cmd_models,
     "apply": cmd_apply,
     "status": cmd_status,
     "remove": cmd_remove,
+    "web-search": cmd_web_search,
 }
 
 
@@ -595,6 +880,16 @@ def build_parser() -> argparse.ArgumentParser:
     rm.add_argument("--snapshot", metavar="FILE", help="default: the earliest OWH snapshot")
     rm.add_argument("--delete-key", action="store_true", help="also delete the stored key file")
     rm.add_argument("--yes", action="store_true", help="do not ask before deleting the key")
+    ws = sub.add_parser(
+        "web-search",
+        parents=[login, js],
+        help="new chats start with Web Search on (non-image models), or undo it",
+    )
+    ws.add_argument("action", choices=("on", "off", "status"))
+    ws.add_argument("--dry-run", action="store_true", help="show the changes, write nothing")
+    ws.add_argument(
+        "--exclude", metavar="FILE", help=f"image-model ID patterns; default: {REPO_WS_EXCLUDE}"
+    )
     return p
 
 

@@ -4,6 +4,10 @@ Shapes follow docs/OWH_FINDINGS.md (Phase 03): the OpenAI config update pads/tru
 keeps only string-index configs and stores a missing ENABLE_OPENAI_API as null; the task
 update needs every required field (422 otherwise); OpenRouter errors are
 `{"error": {"code", "message"}}` and `/models` ignores auth.
+
+Phase 07a adds the v0.13.5 models config (`/api/v1/configs/models`, which stores every field
+it is sent, null included), model rows (`/api/v1/models/model`, `/model/update` with a full
+ModelForm) and the global `default_metadata` merge in `/api/models` (findings §9).
 """
 
 from __future__ import annotations
@@ -11,6 +15,7 @@ from __future__ import annotations
 import copy
 import json
 import threading
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 # A well-formed key, built at runtime so no 40+ hex literal sits in the source (gitleaks).
@@ -207,6 +212,16 @@ class FakeOpenWebUI(FakeServer):
                 "OPENAI_API_CONFIGS": {},
             },
             "tasks": copy.deepcopy(TASK_CONFIG),
+            "models_config": {
+                "DEFAULT_MODELS": "",
+                "DEFAULT_PINNED_MODELS": "pinned-model",
+                "MODEL_ORDER_LIST": [],
+                "DEFAULT_MODEL_METADATA": {},
+                "DEFAULT_MODEL_PARAMS": {},
+            },
+            # Model rows: id -> {id, base_model_id, name, meta, params, is_active, user_id}.
+            # A row with a base_model_id is a workspace model and shows up as its own entry.
+            "rows": {},
         }
 
     def _authed(self, req: dict) -> bool:
@@ -264,9 +279,83 @@ class FakeOpenWebUI(FakeServer):
             self.state["tasks"] = data
             return 200, data
         if path == "/api/models" and method == "GET":
-            local = [
-                {"id": m, "name": m, "owned_by": "ollama", "connection_type": "local"}
-                for m in self.local_models
-            ]
-            return 200, {"data": self._openai_models() + local}
+            return 200, {"data": self._models()}
+        if path == "/api/v1/configs/models" and method == "GET":
+            return 200, self.state["models_config"]
+        if path == "/api/v1/configs/models" and method == "POST":
+            fields = list(self.state["models_config"])
+            missing = [f for f in fields[:3] if f not in (body or {})]
+            if missing:
+                return 422, {
+                    "detail": [{"loc": ["body", f], "msg": "Field required"} for f in missing]
+                }
+            # Every field is written, null included (v0.13.5 Config.upsert of model_dump()).
+            self.state["models_config"] = {f: body.get(f) for f in fields}
+            return 200, self.state["models_config"]
+        url = urllib.parse.urlsplit(path)
+        if url.path == "/api/v1/models/model" and method == "GET":
+            mid = urllib.parse.parse_qs(url.query).get("id", [""])[0]
+            row = self.state["rows"].get(mid)
+            if row is None:
+                return 404, {"detail": "We could not find what you're looking for :/"}
+            return 200, {**copy.deepcopy(row), "write_access": True}
+        if path == "/api/v1/models/model/update" and method == "POST":
+            row = self.state["rows"].get((body or {}).get("id"))
+            if row is None:
+                return 401, {"detail": "We could not find what you're looking for :/"}
+            if any(f not in body for f in ("id", "name", "meta", "params")):
+                return 422, {"detail": "ModelForm needs id, name, meta and params"}
+            for f in ("base_model_id", "name", "meta", "params"):
+                if f in body:
+                    row[f] = copy.deepcopy(body[f])
+            if "is_active" in body:
+                row["is_active"] = body["is_active"]
+            return 200, copy.deepcopy(row)
         return 404, {"detail": "Not Found"}
+
+    def add_row(self, mid: str, meta: dict, base_model_id: str | None = None, **kw) -> None:
+        self.state["rows"][mid] = {
+            "id": mid,
+            "user_id": "admin-id",
+            "base_model_id": base_model_id,
+            "name": kw.get("name", mid),
+            "meta": copy.deepcopy(meta),
+            "params": kw.get("params", {}),
+            "is_active": kw.get("is_active", True),
+        }
+
+    def _models(self) -> list[dict]:
+        local = [
+            {"id": m, "name": m, "owned_by": "ollama", "connection_type": "local"}
+            for m in self.local_models
+        ]
+        models = self._openai_models() + local
+        rows = self.state["rows"]
+        known = {m["id"] for m in models}
+        models += [
+            {"id": r["id"], "name": r["name"], "owned_by": "ollama", "connection_type": "local"}
+            for r in rows.values()
+            if r["base_model_id"] and r["id"] not in known
+        ]
+        default = self.state["models_config"].get("DEFAULT_MODEL_METADATA") or {}
+        out = []
+        for m in models:
+            row = rows.get(m["id"])
+            if row is not None and not row["is_active"]:
+                continue
+            m = copy.deepcopy(m)
+            if row is not None:
+                m["info"] = copy.deepcopy(row)
+            # The v0.13.5 merge (utils/models.py ~l. 369), written out independently.
+            if default:
+                if "info" not in m:
+                    m["info"] = {"meta": copy.deepcopy(default)}
+                else:
+                    meta = m["info"].setdefault("meta", {})
+                    for k, v in default.items():
+                        if k == "capabilities":
+                            meta[k] = {**v, **(meta.get(k) or {})}
+                        elif meta.get(k) is None:
+                            meta[k] = copy.deepcopy(v)
+            out.append(m)
+        return out

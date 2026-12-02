@@ -1,0 +1,9 @@
+# Models that keep Web Search OFF by default (ADR-0027): image-generation models.
+# Read by `owh-openrouter web-search on|status`. One shell-style pattern per line, matched
+# against the model ID exactly as Open WebUI's picker has it (OR. prefix included);
+# `*` matches anything, including "/". Lines starting with "#" and blank lines are ignored.
+# A matching model is never edited; it stays off through its own
+# `capabilities.web_search: false` (ADR-0025, ADR-0026).
+OR.*-image
+OR.*-image-*
+local-image-*
