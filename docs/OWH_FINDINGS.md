@@ -304,6 +304,40 @@ The analysis named instruments (sawtooth synth bass, drum machine kick and claps
 
 **Nick's verdict (2026-12-02 21:30 CST):** "Once I tested the material in Suno It worked perfectly. It was original music. It did not plagiarize at all. However, it did have the same feel, tone, and over-all style of the sample I gave it."
 
+## 11. Suno Lyric Writer (Phase 07c, 2026-12-02 23:26 CST)
+
+### 11.1 The same-chat switch: what reaches the Lyric Writer (testbed v0.13.5, fake OpenRouter)
+`tests/integration/test_suno_testbed.py` uploads a generated 5 s MP3, runs a Style Writer chat with it, then sends a Lyric Writer turn in the UI's follow-up shape: `model` switched, `user_message` without `files`, and the request's `files` still listing the MP3 (§10.7). The history holds an invented Style Writer answer.
+
+| Request (same body) | System prompt | Earlier answer in history | `input_audio` | Tools | `<attached_files>` | `<source` | File name |
+|---|---|---|---|---|---|---|---|
+| `owh-suno-lyric-writer` (every capability off) | Lyric Writer's | yes | none | none | no | no | no |
+| Control: plain `OR.deepseek/deepseek-v4.1-flash-1017` (default capabilities) | none | yes | none | none | no | **yes** | **yes** |
+
+The control shows that, with default capabilities, Open WebUI RAG-injects the earlier upload's extracted content into the new model's prompt as a `<source>` block naming the file. On a real song that is its Whisper lyrics transcript. `file_context: false` on the Lyric Writer is what stops it (ADR-0032). The upstream model is the Lyric Writer's base (`deepseek/deepseek-v4.1-flash-1017`).
+
+### 11.2 Suno tags and limits (web, read 2026-12-02 23:26 CST)
+- **Official:** Suno's help center has nothing on section tags, bracket cues, whether bracketed text is sung, lyric-field limits or lyric length. The "Lyrics & Creative Controls" category (https://help.suno.com/en/categories/2827585-lyrics-creative-controls) has one lyrics article, "Can I use my own lyrics?" (https://help.suno.com/en/articles/2415873), which says only to choose Custom for "a space to enter your own lyrics". §10.6 found no official Style or Exclude limits either.
+- **Lyrics limit, third-party:** several guides report 5,000 characters for v4.5/v5/v5.5 and 3,000 for v4 and older, for example https://hookgenius.app/learn/suno-character-limits/ and https://blakecrosley.com/guides/suno-ai-music-generation. A third-party API's docs give 3,000 for V3.5/V4 (https://docs.sunoapi.org/suno-api/generate-music). One guide warns against relying on any single number (https://jackrighteous.com/de-us/blogs/guides-using-suno-ai-music-creation/custom-lyrics-in-suno-v5).
+- **Tags, third-party consensus:** section tags in square brackets on their own line: Intro, Verse (numbered), Pre-Chorus, Chorus, Post-Chorus, Bridge, Outro, plus Hook, Break, Instrumental and End (https://jackrighteous.com/pages/suno-ai-meta-tags-guide, https://niller2005.github.io/suno/guide/meta-tags.html, https://dev.to/promptmaster/suno-metatags-the-structure-tricks-most-people-never-find-3cad). The guides agree that tags are suggestions, not commands.
+- **Sung brackets:** community notes say short imperative bracket text is read as direction, while lyric-like bracket text may be sung, and that parentheses hold sung backing vocals and echoes. One guide reverses the parentheses convention, so the sources conflict (https://www.skool.com/ai-music-hive-5712/meta-in-the-lyric-box).
+- **OWH defaults (spec v7):** Lyrics at most **3,000** characters (the conservative figure, which also works on older models), aim **1,200–2,500** for 2:30–3:30; only the common section tags; cues short, imperative, in square brackets on their own line; backing vocals in parentheses. These are unofficial, and Suno's composer counter is the real check.
+
+### 11.3 Base-model side-by-side (ADR-0033, 2026-12-02 23:26 CST)
+**Which model the hand-run session used** (live DB, `mode=ro`, structure only): `OR.deepseek/deepseek-v4.1-flash-1017`, three turns (opening, brief, one follow-up), with attached documents (about 292k prompt tokens per turn). It never reached a lyric.
+
+**Method:** the same `config/suno/lyric-writer-prompt.md`, called directly on OpenRouter with the OWH key, on the same invented conversation: an invented Style Writer answer (alt-country/hip-hop, 88 BPM, with a Vocal phrasing bullet), then "let's write the lyric" → rough answers to items 1, 2, 4 and 6 (invented reference artists and songs as banned names) → "pitch 2, but keep the toll booth from pitch 1" → "the pack". Replies were kept in the session scratchpad, not in the repo.
+
+| | DeepSeek v4.1 flash | Sonnet 5.5 |
+|---|---|---|
+| Linter: brief / draft / pack | pass / pass / pass | pass / pass / pass |
+| Lyric length in the pack | 1,647 characters | 2,510 characters |
+| Tokens, 4 turns (prompt / completion) | 13,417 / 12,273 | 20,668 / 29,218 |
+| Cost, 4 turns | **$0.0066** | **$0.3335** |
+| Latency per turn | 4–27 s | 6–109 s |
+
+Sonnet's draft turn produced 14,765 completion tokens for about 5,000 characters of reply, so most of its tokens were hidden reasoning. The reviewer's read: Sonnet kept the brief's singer and had the stronger device payoff. DeepSeek wrote a tighter hook but switched the narrator to a different character. **Nick picked DeepSeek** (the ADR-0033 default when both pass). Change made after the test: the prompt now keeps brief item 1's singer as the narrator through pitches, merges and rewrites.
+
 ## Summary of spec impact
 | Spec item | Finding | Action |
 |---|---|---|
@@ -314,4 +348,5 @@ The analysis named instruments (sawtooth synth bass, drum machine kick and claps
 | R5 | With `model_ids` set, no model-list delay at all; timeout tuning unnecessary | Amendment v2 (R5 refined) |
 | R6 | Facts above; key validation must use `/api/v1/key` | ADR-0013 |
 | S4 (Phase 07b) | Audio attached to Suno Style Writer goes whole to OpenRouter/Google; other models get only a local transcript | Amendment v6, ADR-0029/0030 |
+| S4 (Phase 07c) | A later model in the same chat gets the earlier upload as a RAG `<source>` unless `file_context` is off; the Lyric Writer has every capability off | Amendment v7, ADR-0032/0033 |
 | R9 | **Contradicted:** Open WebUI always sends `HTTP-Referer`/`X-Title` to openrouter.ai; overridable via `headers` | Amendment v2 (R9 corrected), ADR-0012 |
