@@ -35,6 +35,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 REPO_CONFIG = REPO_ROOT / "config"
 SUNO_FUNCTION = REPO_ROOT / "functions" / "owh_suno_audio.py"
 SUNO_PROMPT = REPO_CONFIG / "suno" / "system-prompt.md"
+SUNO_LYRIC_PROMPT = REPO_CONFIG / "suno" / "lyric-writer-prompt.md"
 REPO_ALLOWLIST = REPO_CONFIG / "openrouter-models.txt"
 REPO_WS_EXCLUDE = REPO_CONFIG / "web-search-exclude.txt"
 
@@ -497,9 +498,9 @@ def cmd_status(ctx: Ctx) -> int:
 
 
 def cmd_remove(ctx: Ctx) -> int:
-    """Undo all of OWH: the Suno model and filter, then web search, then the connection.
+    """Undo all of OWH: the Suno models and filter, then web search, then the connection.
 
-    The Suno model is based on an `OR.` model, so it goes first (ADR-0029); the connection
+    The Suno models are based on `OR.` models, so they go first (ADR-0029); the connection
     is restored last.
     """
     a = ctx.args
@@ -838,39 +839,45 @@ def restore_web_search(ctx: Ctx, ui: webui.WebUI, paths_: list[Path], snaps: lis
     return f"web-search restored ({len(p.edits)} models)"
 
 
-# --- Suno Style Writer (Phase 07b, ADR-0029, ADR-0030) ------------------------------------
+# --- Suno Style Writer and Lyric Writer (Phases 07b/07c, ADR-0029, ADR-0030, ADR-0032) -----
 
 
-def load_suno_sources() -> tuple[str, str]:
+def load_suno_sources() -> tuple[str, dict[str, str]]:
+    """The filter's code and each Suno model's system prompt, keyed by model ID."""
+    files = {suno.MODEL_ID: SUNO_PROMPT, suno.LYRIC_ID: SUNO_LYRIC_PROMPT}
     try:
         content = SUNO_FUNCTION.read_text(encoding="utf-8")
-        prompt = SUNO_PROMPT.read_text(encoding="utf-8").strip()
+        prompts = {mid: f.read_text(encoding="utf-8").strip() for mid, f in files.items()}
     except OSError as e:
         raise ValidationError(f"cannot read {e.filename}: {e.strerror}") from None
-    if not prompt:
-        raise ValidationError(f"{SUNO_PROMPT} is empty")
-    return content, prompt
+    for mid, prompt in prompts.items():
+        if not prompt:
+            raise ValidationError(f"{files[mid]} is empty")
+    return content, prompts
 
 
-def read_suno_state(ui: webui.WebUI) -> tuple[dict | None, dict | None, dict | None, list[dict]]:
-    """The Suno function, its valves, the Suno model's row and the model list."""
+def read_suno_state(
+    ui: webui.WebUI,
+) -> tuple[dict | None, dict | None, dict[str, dict | None], list[dict]]:
+    """The Suno function, its valves, each Suno model's row (by ID) and the model list."""
     try:
         fn = ui.get_function(suno.FUNCTION_ID)
         valves = ui.get_function_valves(suno.FUNCTION_ID) if fn is not None else None
-        model = ui.get_model(suno.MODEL_ID)
+        models = {sp.id: ui.get_model(sp.id) for sp in suno.SPECS}
         listed = ui.list_models()
     except (net.HttpError, net.Unreachable) as e:
         raise Failed(f"reading the Open WebUI functions and models failed: {e}") from None
-    return fn, valves, model, listed
+    return fn, valves, models, listed
 
 
 def run_suno_plan(ui: webui.WebUI, p: suno.SunoPlan) -> None:
     """Carry out the steps in order. On an error, `e.written` tells whether anything changed."""
     written = False
-    fid, mid = suno.FUNCTION_ID, suno.MODEL_ID
+    fid = suno.FUNCTION_ID
     try:
         for obj, action, _ in p.steps:
-            if obj.startswith("function"):
+            kind, _, oid = obj.partition(" ")
+            if kind == "function":
                 if action == "create":
                     ui.create_function(p.function_form or {})
                 elif action == "update":
@@ -890,11 +897,11 @@ def run_suno_plan(ui: webui.WebUI, p: suno.SunoPlan) -> None:
                 elif action == "delete":
                     ui.delete_function(fid)
             elif action == "create":
-                ui.create_model(p.model_form or {})
+                ui.create_model(p.model_forms[oid])
             elif action == "update":
-                ui.update_model_form(p.model_form or {})
+                ui.update_model_form(p.model_forms[oid])
             elif action == "delete":
-                ui.delete_model(mid)
+                ui.delete_model(oid)
             written = True
     except (net.HttpError, net.Unreachable) as e:
         e.written = written  # type: ignore[attr-defined]
@@ -910,56 +917,60 @@ def show_suno_plan(p: suno.SunoPlan) -> None:
             say(f"  {line}")
 
 
+def suno_excluded(ctx: Ctx) -> dict[str, bool]:
+    patterns = load_ws_patterns(ctx)
+    return {sp.id: websearch.is_excluded(sp.id, patterns) for sp in suno.SPECS}
+
+
 def cmd_suno(ctx: Ctx) -> int:
     a = ctx.args
     target = ctx.webui_url
-    content, prompt = load_suno_sources()
-    patterns = load_ws_patterns(ctx)
-    excluded = websearch.is_excluded(suno.MODEL_ID, patterns)
+    content, prompts = load_suno_sources()
+    excluded = suno_excluded(ctx)
     if a.action == "status":
-        return suno_status(ctx, content, prompt, excluded)
+        return suno_status(ctx, content, prompts, excluded)
     if a.action == "remove":
         paths_ = snapshot.all_paths(ctx.state_dir, target, snapshot.SUNO)
         snap = load_snapshot(paths_[0], target) if paths_ else None
         ui = signin(ctx)
         ctx.detail = restore_suno(ctx, ui, paths_[0] if paths_ else None, snap)
         return OK
-    if not excluded:
+    missing = [mid for mid, ok in excluded.items() if not ok]
+    if missing:
         raise ValidationError(
-            f"{suno.MODEL_ID} is not on the web-search exclusion list; add `owh-suno-*` to it"
+            f"{', '.join(missing)} not on the web-search exclusion list; add `owh-suno-*` to it"
         )
     ui = signin(ctx)
-    fn, valves, model, listed = read_suno_state(ui)
-    if suno.BASE_MODEL not in {str(m.get("id")) for m in listed}:
-        raise ValidationError(
-            f"{suno.BASE_MODEL} is not in Open WebUI's model list; add {suno.CARBON} to the "
-            "allowlist and run `owh-openrouter apply` first"
-        )
+    fn, valves, models, listed = read_suno_state(ui)
+    ids = {str(m.get("id")) for m in listed}
+    for sp in suno.SPECS:
+        if sp.base not in ids:
+            raise ValidationError(
+                f"{sp.base} is not in Open WebUI's model list; add {sp.upstream} to the "
+                "allowlist and run `owh-openrouter apply` first"
+            )
     try:
-        p = suno.plan_install(fn, valves, model, content, prompt)
+        p = suno.plan_install(fn, valves, models, content, prompts)
     except suno.Foreign as e:
         raise Refused(str(e)) from None
     show_suno_plan(p)
     if not p.changes:
-        say("Suno Style Writer is already up to date; nothing written")
+        say("Suno Style Writer and Suno Lyric Writer are already up to date; nothing written")
         ctx.detail = "no-op"
         return OK
     if a.dry_run:
         say("\ndry run: nothing written")
         ctx.detail = "dry-run"
         return OK
+    before: dict = {"function": fn, "valves": valves}
+    before.update({sp.before_key: models.get(sp.id) for sp in suno.SPECS})
     snap = snapshot.save(
-        ctx.state_dir,
-        {
-            "kind": snapshot.SUNO,
-            "webui_url": ui.base_url,
-            "before": {"function": fn, "valves": valves, "model": model},
-        },
+        ctx.state_dir, {"kind": snapshot.SUNO, "webui_url": ui.base_url, "before": before}
     )
     say(f"\nsnapshot of the prior values: {snap}")
     try:
         run_suno_plan(ui, p)
-        fn2, valves2, model2, listed2 = read_suno_state(ui)
+        fn2, valves2, models2, listed2 = read_suno_state(ui)
     except (net.HttpError, net.Unreachable) as e:
         if getattr(e, "written", True):
             raise PartialFailure(
@@ -967,7 +978,7 @@ def cmd_suno(ctx: Ctx) -> int:
                 f"`owh-openrouter suno remove` to undo (snapshot {snap.name})"
             ) from None
         raise Failed(f"suno install failed, nothing changed: {e}") from None
-    report = suno.status_report(fn2, valves2, model2, listed2, content, prompt, excluded)
+    report = suno.status_report(fn2, valves2, models2, listed2, content, prompts, excluded)
     if report["problems"]:
         for line in report["problems"]:
             warn(f"  {line}")
@@ -975,20 +986,23 @@ def cmd_suno(ctx: Ctx) -> int:
             "Open WebUI does not show the expected result. Run `owh-openrouter suno status`, "
             f"then `suno remove` to undo (snapshot {snap.name})"
         )
-    say(f'installed: pick "{suno.MODEL_NAME}" in the model picker and attach an MP3')
+    say(
+        f'installed: pick "{suno.MODEL_NAME}" in the model picker and attach an MP3; then '
+        f'switch the same chat to "{suno.LYRIC_NAME}" to write the lyric'
+    )
     ctx.detail = f"install steps={len(p.steps)} snapshot={snap.name}"
     return OK
 
 
 def restore_suno(ctx: Ctx, ui: webui.WebUI, path: Path | None, snap: dict | None) -> str:
-    """Take the Suno function and model back to the earliest suno snapshot (or remove them)."""
+    """Take the Suno function and models back to the earliest suno snapshot (or remove them)."""
     if path is not None:
-        say(f"restoring the Suno Style Writer from snapshot {path}")
-    fn, valves, model, _ = read_suno_state(ui)
-    p = suno.plan_remove(fn, valves, model, (snap or {}).get("before"))
+        say(f"restoring the Suno models and filter from snapshot {path}")
+    fn, valves, models, _ = read_suno_state(ui)
+    p = suno.plan_remove(fn, valves, models, (snap or {}).get("before"))
     show_suno_plan(p)
     if not p.changes:
-        if path is not None or fn is not None or model is not None:
+        if path is not None or fn is not None or any(models.values()):
             say("nothing to remove; no OWH Suno function or model to change")
         return "suno no-op"
     if getattr(ctx.args, "dry_run", False):
@@ -996,31 +1010,38 @@ def restore_suno(ctx: Ctx, ui: webui.WebUI, path: Path | None, snap: dict | None
         return "suno dry-run"
     try:
         run_suno_plan(ui, p)
-        fn2, valves2, model2, _ = read_suno_state(ui)
+        fn2, valves2, models2, _ = read_suno_state(ui)
     except (net.HttpError, net.Unreachable) as e:
         if getattr(e, "written", True):
             raise PartialFailure(
                 f"removing the Suno objects failed half-way: {e}. Run it again."
             ) from None
         raise Failed(f"removing the Suno objects failed, nothing changed: {e}") from None
-    again = suno.plan_remove(fn2, valves2, model2, (snap or {}).get("before"))
+    again = suno.plan_remove(fn2, valves2, models2, (snap or {}).get("before"))
     if again.changes:
         for line in again.lines():
             warn(f"  still to do: {line}")
         raise PartialFailure("Open WebUI does not show the Suno objects removed; run it again")
-    say("Suno Style Writer removed" + (f"; the snapshot is kept at {path}" if path else ""))
+    say(
+        "Suno Style Writer and Suno Lyric Writer removed"
+        + (f"; the snapshot is kept at {path}" if path else "")
+    )
     return f"suno restored ({len(p.steps)} steps)"
 
 
-def suno_status(ctx: Ctx, content: str, prompt: str, excluded: bool) -> int:
+def suno_status(ctx: Ctx, content: str, prompts: dict[str, str], excluded: dict[str, bool]) -> int:
     ui = signin(ctx)
-    fn, valves, model, listed = read_suno_state(ui)
-    r = suno.status_report(fn, valves, model, listed, content, prompt, excluded)
+    fn, valves, models, listed = read_suno_state(ui)
+    r = suno.status_report(fn, valves, models, listed, content, prompts, excluded)
     r["snapshots"] = [str(p) for p in snapshot.all_paths(ctx.state_dir, ui.base_url, snapshot.SUNO)]
     if ctx.args.json:
         say(json.dumps(r, indent=2))
     else:
-        say(f"{suno.BASE_MODEL} in the model list: {'yes' if r['carbon_listed'] else 'no'}")
+        for base, ok in (
+            (suno.BASE_MODEL, r["carbon_listed"]),
+            (suno.LYRIC_BASE, r["lyric_base_listed"]),
+        ):
+            say(f"{base} in the model list: {'yes' if ok else 'no'}")
         f = r["function"]
         if f is None:
             say(f"function {suno.FUNCTION_ID}: not installed")
@@ -1033,23 +1054,27 @@ def suno_status(ctx: Ctx, content: str, prompt: str, excluded: bool) -> int:
                 f"{'matches the repo' if f['matches_repo'] else 'DIFFERS from the repo'}, "
                 f"valves {json.dumps(f['valves'], sort_keys=True)}"
             )
-        m = r["model"]
-        if m is None:
-            say(f"model {suno.MODEL_ID}: not installed")
-        else:
+        for sp in suno.SPECS:
+            m = r["models"][sp.id]
+            if m is None:
+                say(f"model {sp.id}: not installed")
+                continue
+            filters = ", ".join(m["filters"]) or "none"
+            caps = ", ".join(m["capabilities_on"]) or "none"
             say(
-                f"model {suno.MODEL_ID} ({m['name']}): base {m['base']}, "
-                f"filter {'attached' if m['filter_attached'] else 'MISSING'}, "
+                f"model {sp.id} ({m['name']}): base {m['base']}, filter {filters}, "
+                f"capabilities on: {caps}, "
                 f"web search {'excluded' if m['web_search_excluded'] else 'NOT excluded'}, "
+                f"{'OWH-managed' if m['managed'] else 'NOT made by OWH'}, "
                 f"{'matches the repo' if m['matches_repo'] else 'DIFFERS from the repo'}, "
-                f"{'in' if r['model_listed'] else 'NOT in'} the picker"
+                f"{'in' if m['listed'] else 'NOT in'} the picker"
             )
         if r["problems"]:
             say(f"\nnot as `suno install` leaves it ({len(r['problems'])}):")
             for line in r["problems"]:
                 say(f"  {line}")
         else:
-            say("\nSuno Style Writer is installed as the repo defines it")
+            say("\nSuno Style Writer and Suno Lyric Writer are installed as the repo defines them")
         say(f"suno snapshots: {len(r['snapshots'])}")
     ctx.detail = f"problems={len(r['problems'])}"
     return OK
@@ -1127,7 +1152,7 @@ def build_parser() -> argparse.ArgumentParser:
     sn = sub.add_parser(
         "suno",
         parents=[login, js],
-        help="install, remove or check the Suno Style Writer model and its audio filter",
+        help="install, remove or check the Suno Style and Lyric Writer models and the audio filter",
     )
     sn.add_argument("action", choices=("install", "remove", "status"))
     sn.add_argument("--dry-run", action="store_true", help="show the changes, write nothing")
