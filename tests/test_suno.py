@@ -266,3 +266,9 @@ def test_prompt_files():
     assert "Never invent a style" in lyric
     assert "pick by ear" in lyric
     assert "Original lyrics only" in lyric
+    # The walk-through rules (Nick's live feedback, 2026-12-03): one stage per reply, explicit
+    # approval to move on, a status line, a gate line, and stepping back at any time.
+    assert "One stage per reply" in lyric
+    assert "Move forward only on explicit approval" in lyric
+    assert "Status line first" in lyric and 'starts with "Next:"' in lyric
+    assert "Going back is always allowed" in lyric and "↺" in lyric
