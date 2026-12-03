@@ -253,11 +253,11 @@ Before: `models.default_metadata = {}`. Rows listing `web_search`: `qwen3:8b`, `
 ### 9.6 Testbed rehearsal (v0.13.5)
 Pinned model set, a workspace model with `defaultFeatureIds: ["code_interpreter"]`, a base-model row with `capabilities: {web_search: false, vision: true}`, an image-style model. `on` (global default plus the two per-model fixes; the image model untouched; `params`, name, base, `is_active`, owner, other capabilities and access grants unchanged) → no-op re-run (DB identical) → `status --json` with nothing "not as wanted" → a workspace model created afterwards starts on with no re-run → `off`: all 410 `config` rows byte-for-byte as before and every model's web-search fields restored → `on` → `remove`: restored again.
 
-## 10. Open WebUI 0.13.5: audio to Gemini 4 Carbon for the Suno Style Writer (Phase 07b, TS10)
+## 10. Open WebUI 0.13.5: audio to Gemini 4 Carbon for the Suno Style Writer (Phase 07b, 2026-12-02 21:36 CST)
 Code read in the live container `open-webui` (v0.13.5, `docker exec`, read-only), then measured on the v0.13.5 testbed (`tests/integration/test_suno_testbed.py`) and live. Web sources are cited with the date they were read.
 
 ### 10.1 Before: an attached MP3 reaches no model as audio
-`routers/files.py:process_uploaded_file` matches `audio/*` against `audio.stt.supported_content_types` (live `[]`, which `utils/misc.py:strict_match_mime_type` turns into `audio/*`, `video/webm`), transcribes with the local faster-whisper (`audio.stt.engine = ""`, model `base`) and indexes the transcript; the raw file stays in storage. Live config, unchanged by this phase: `audio.stt.allowed_extensions = [mp3, wav, m4a, webm, ogg, flac, mp4, mpga, mpeg]`, `rag.file.max_size = null`, `rag.bypass_embedding_and_retrieval = false`, `rag.full_context = false`. BEFORELINE
+`routers/files.py:process_uploaded_file` matches `audio/*` against `audio.stt.supported_content_types` (live `[]`, which `utils/misc.py:strict_match_mime_type` turns into `audio/*`, `video/webm`), transcribes with the local faster-whisper (`audio.stt.engine = ""`, model `base`) and indexes the transcript; the raw file stays in storage. Live config, unchanged by this phase: `audio.stt.allowed_extensions = [mp3, wav, m4a, webm, ogg, flac, mp4, mpga, mpeg]`, `rag.file.max_size = null`, `rag.bypass_embedding_and_retrieval = false`, `rag.full_context = false`. **Measured.** Testbed (API upload of a generated 5 s tone, then a chat on plain `OR.google/gemini-4-hydrogen` with the file attached): the fake OpenRouter received **no `input_audio` part**; the user message held Open WebUI's RAG template with a `<source name="owh-tone.mp3">` block. On that fresh testbed the API upload was indexed as text (the MP3's bytes decoded), not transcribed; the cause was not pinned down (the part was sent as `audio/mpeg`). Live, Nick's UI upload of a 9.2 MB, 3:36 MP3 went through Whisper (about 21 s from upload to `completed`, a 2,821-character transcript in `file.data.content`). Either way a normal chat model gets text, never the sound. The user guide's earlier claim that Hydrogen "takes audio" in chat was wrong and is corrected.
 
 ### 10.2 Where the filter runs, and how the transcript gets in
 `utils/middleware.py:process_chat_payload` (v0.13.5), in order:
@@ -279,13 +279,30 @@ Open WebUI already builds `{"type": "input_audio", "input_audio": {"data": <base
 - `POST /api/v1/models/create` takes a `ModelForm` (401 if the ID is taken); `POST /api/v1/models/model/delete` `{id}` (401 if missing).
 
 ### 10.5 Testbed rehearsal (v0.13.5)
-REHEARSAL
+`tests/integration/test_suno_testbed.py` (fake OpenRouter on the host, the shipped allowlist): `apply` → 5 s tone uploaded (processing 6.4 s) → plain Hydrogen chat: no audio (§10.1) → `suno install` (function created inactive, then activated, valves set, model created) → second `install` writes nothing (DB identical) → `suno status --json` clean → chat on Suno Style Writer: the fake logged **exactly one** `input_audio` part, `format: mp3`, base64 length 54,116 = the file's 40,585 bytes, the system prompt present, no transcript, no `<source` and no `<attached_files>` → a follow-up without files: no audio → **the UI's follow-up shape** (`user_message` without a `files` key while the request's `files` still list the earlier MP3, see §10.7): no audio → a message with no attachment: no audio → `suno remove`: `function` and `model` rows and all `config` rows byte-for-byte as before `install` → `install` → global `remove`: Suno deleted first, then the connection; `function`, `model` and `config` back to the pristine testbed. 1 passed in about 270 s; the testbed was removed.
+
+**One real call** (testbed, real key, 12-ID allowlist, the same tone, 2026-12-02 20:56 CST): Carbon answered "minimalist drone, pure sine wave, …, sustained single pitch oscillator, …" (Style 292, Exclude styles 209 characters, no names) in 37.9 s. Usage: 940 prompt tokens of which **136 audio** (5 s, about 27/s), 2,921 completion tokens of which **2,630 reasoning**; cost **$0.06218** ($0.00376 input, $0.05842 output). It placed the 440 Hz tone at "approx. 1 kHz / B5", so pitch and key judgments are not reliable; the prompt asks for a key only when clear.
 
 ### 10.6 Suno's field limits (read 2026-12-02 20:33 CST)
 Suno's help center has no official character limit for **Style of Music** or **Exclude styles** and no rule on artist names: "What's new in v6?" (https://help.suno.com/en/articles/13924801), "v6 FAQ" (https://help.suno.com/en/articles/13924481) and "How do I exclude elements of a song?" (https://help.suno.com/en/articles/3161921, "Enter any information (instruments, etc) that you do not want in your track") give none. A third-party lexicon (https://calrogk.de/mastering/en/lexicon/fields-and-limits/) reports about 200 characters for Style in v5.5 and "up to 1000" in v6, and Exclude styles as a short list (3 to 5 terms), and warns that Suno changes these often. So OWH uses the phase's defaults: Style at most 1000 characters (aim 200–600), Exclude styles at most 1000 (aim 150–400), no artist, band, song or album names in either; Nick checks the counter in Suno's composer.
 
 ### 10.7 Live and cost
-LIVE
+Live change 2026-12-02 21:09–21:33 CST (Nick in a terminal window): DB backup `~/.local/share/open-webui-backups/webui.db.20261202-2103.pre-suno.bak` (0600, integrity ok, 413 config rows, 144 chats, 0 functions, 10 models); `apply` (model_ids: `+ google/gemini-4-carbon`, `- openai/gpt-5-image-mini`, ADR-0031), no-op re-run; `suno install` (4 steps), no-op re-run; `suno status` clean; `web-search status`: Carbon starts on, `owh-suno-style-writer` "(empty) cap=off", off, excluded. The container was not restarted.
+
+Nick's UI test on a 3:36 alternative hip-hop track (usage from Open WebUI's `chat_message.usage`, which carries OpenRouter's `cost`):
+
+| Turn | Prompt tokens (audio) | Completion (reasoning) | Cost | Time |
+|---|---|---|---|---|
+| Analysis with the MP3 | 6,501 (5,622) | 1,867 (1,412) | $0.0633 | about 90 s |
+| "Darker variation" follow-up, filter 1.0.0 | 7,162 (**5,622**) | 4,287 (4,082) | $0.1144 | |
+| No attachment | 983 (0) | 75 (51) | $0.0054 | 6 s |
+| "More upbeat" follow-up, filter 1.0.1 | 5,761 (**0**) | 3,561 (3,349) | $0.0943 | about 50 s |
+
+The analysis named instruments (sawtooth synth bass, drum machine kick and claps, synth pads), about 93 BPM, vocal delivery and section timings, which no transcript could give. The no-attachment message answered exactly "I didn't receive any audio. Attach an MP3 to this message and send it again." **Bug found and fixed:** with filter 1.0.0 the follow-up re-sent the song. The UI's follow-up `user_message` has **no `files` key**, while the request's `files` still list every file of the chat, and the filter fell back to them. 1.0.1 uses only `user_message.files` whenever `user_message` is present; updated live with `suno install` at 21:33 CST (snapshot, 1 step, no-op re-run), and the next follow-up carried no audio.
+
+**Cost per analysis.** Audio is about **26 tokens per second** (5,622 for 216 s; 136 for 5 s), so $0.0063 per minute of audio at $4.00/M. Most of the cost is Carbon's reasoning at $20.00/M: a full-song analysis is about **6–10¢**, a follow-up about 5–10¢ (text history plus reasoning), a no-audio message about 0.5¢. Nick kept default reasoning (session decision). Phase spend: $0.0622 (testbed real call) + $0.2775 (live, four turns) = **$0.34** of the $0.50 cap.
+
+**Nick's verdict (2026-12-02 21:30 CST):** "Once I tested the material in Suno It worked perfectly. It was original music. It did not plagiarize at all. However, it did have the same feel, tone, and over-all style of the sample I gave it."
 
 ## Summary of spec impact
 | Spec item | Finding | Action |
@@ -296,4 +313,5 @@ LIVE
 | R3 / ADR-0005 | Confirmed: `TASK_MODEL_EXTERNAL` = local model keeps every task local | ADR-0005 Accepted |
 | R5 | With `model_ids` set, no model-list delay at all; timeout tuning unnecessary | Amendment v2 (R5 refined) |
 | R6 | Facts above; key validation must use `/api/v1/key` | ADR-0013 |
+| S4 (Phase 07b) | Audio attached to Suno Style Writer goes whole to OpenRouter/Google; other models get only a local transcript | Amendment v6, ADR-0029/0030 |
 | R9 | **Contradicted:** Open WebUI always sends `HTTP-Referer`/`X-Title` to openrouter.ai; overridable via `headers` | Amendment v2 (R9 corrected), ADR-0012 |

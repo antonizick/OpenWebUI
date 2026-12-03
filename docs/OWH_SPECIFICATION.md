@@ -89,3 +89,9 @@ Verified against Open WebUI v0.13.3 and OpenRouter's live API; evidence is in `d
 - **New command.** `owh-openrouter web-search on|off|status [--dry-run] [--exclude FILE]` over the admin API (ADR-0028); image models are those matching `config/web-search-exclude.txt`. `remove` also restores the web-search default.
 - **Version.** The live Open WebUI is v0.13.5; the testbed follows the live image (findings §9.1).
 
+#### 3.10 Amendments v6 (2026-12-02 21:36 CST, Phase 07b)
+- **S4 (exception stated).** Audio files attached to the **Suno Style Writer** model go whole to OpenRouter and Google (Gemini 4 Carbon) and may be logged or used for training under the account default (ADR-0019, ADR-0030). No other model receives audio: Open WebUI gives them only a local Whisper transcript (findings §10.1). The upload's local Whisper transcription is unchanged and stays local.
+- **New command.** `owh-openrouter suno install|remove|status [--dry-run] [--exclude FILE]` over the admin API (ADR-0029): the Filter Function `owh_suno_audio` (`functions/owh_suno_audio.py`) and the workspace model `owh-suno-style-writer` (base `OR.google/gemini-4-carbon`, prompt `config/suno/system-prompt.md`), both marked `meta.owh.managed`; snapshot kind `suno`. `remove` now undoes the Suno objects first, then web search, then the connection.
+- **Functions (new trust boundary).** OWH code now runs inside Open WebUI with server rights: one small filter, attached to one model, never global, no network calls, writes or logging (threat model T15).
+- **Allowlist.** 12 IDs: `google/gemini-4-carbon` added (ADR-0029), `openai/gpt-5-image-mini` dropped because OpenRouter no longer lists it (ADR-0031).
+

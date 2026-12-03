@@ -161,7 +161,7 @@ Since Phase 07b (ADR-0029, ADR-0030), the picker has **Suno Style Writer**. Atta
 3. You get a short **Analysis**, then two code blocks, **Style** and **Exclude styles**, and their character counts. Copy each block into the matching Suno field (Custom mode; Exclude styles is under Advanced Options).
 4. Follow up in the same chat to adjust: "darker", "less polished", "give me 3 variations". Follow-ups are text only and cheap: the audio is sent only with the message it was attached to. To have it listen again, attach the file again.
 
-**What it costs:** audio is billed as input tokens at $4.00 per M, plus the written answer at $20.00 per M. COSTLINE
+**What it costs:** audio is billed as input tokens at $4.00 per M, plus the written answer at $20.00 per M. Measured on a 3:36 song (2026-12-02): about **6¢ per analysis** (the audio itself is only about 0.6¢ per minute; most of the cost is Carbon's hidden reasoning), **5–10¢ per follow-up** and about 0.5¢ for a message without audio. Upload takes about 20 s (local Whisper) and an answer about 1–1½ minutes.
 
 **What leaves the laptop:** the whole audio file goes to OpenRouter and Google and may be logged or used for training (the account default, ADR-0019 and ADR-0030). Do not attach anything you would not hand to Google. The upload itself also runs the local Whisper transcription, as for any audio file; the transcript stays in Open WebUI and is not sent to Carbon.
 
@@ -184,7 +184,7 @@ owh-openrouter suno install --dry-run    # what would change
 owh-openrouter suno install              # snapshot, write, verify; needs OR.google/gemini-4-carbon (run apply first)
 owh-openrouter suno remove               # delete the model and filter (only what OWH made)
 ```
-**Undo:** `owh-openrouter suno remove` (or the full `remove`, which does it first). The live DB backup taken before the change is BACKUPLINE.
+**Undo:** `owh-openrouter suno remove` (or the full `remove`, which does it first). The live DB backup taken before the change is `~/.local/share/open-webui-backups/webui.db.20261202-2103.pre-suno.bak` (0600; same backup command as in "What was run on the live instance" below).
 
 ## Add or remove a model
 1. Edit `config/openrouter-models.txt` in the main checkout (one OpenRouter ID per line, `#` comments allowed). Find IDs and prices with `owh-openrouter models --search TEXT`.
