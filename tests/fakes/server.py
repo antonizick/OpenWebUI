@@ -461,7 +461,8 @@ def frontmatter(content: str) -> dict:
 
 
 def summarize_chat(body: dict) -> dict:
-    """A chat request with each input_audio part's data replaced by its length."""
+    """A chat request with each input_audio part's data replaced by its length, plus the names
+    of any tools offered to the model (Phase 07c: the Lyric Writer must get none)."""
     msgs = []
     audio = []
     for m in body.get("messages") or []:
@@ -478,4 +479,5 @@ def summarize_chat(body: dict) -> dict:
                     parts.append(part)
             content = parts
         msgs.append({"role": m.get("role"), "content": content})
-    return {"model": body.get("model"), "messages": msgs, "audio": audio}
+    tools = [((t or {}).get("function") or {}).get("name") for t in body.get("tools") or []]
+    return {"model": body.get("model"), "messages": msgs, "audio": audio, "tools": tools}
