@@ -138,3 +138,40 @@ def test_cli(tmp_path, capsys):
     assert "Lyrics names 'lantern'" in capsys.readouterr().out
     f.write_text("```\n1. a\n2. b\n3. c\n4. d\n5. e\n6. f\n```\n")
     assert lint.main([str(f), "--stage", "brief"]) == 0
+
+
+def test_brief_items_may_be_markdown_headings():
+    brief = "```markdown\n" + "".join(f"## {i}. Q{i}\nhint\n\n" for i in range(1, 10)) + "```\n"
+    assert lint.lint_brief(brief) == []
+
+
+GATED = """Brief ✅ v2 → Pitches ▶ → Lyric · → Rewrites · → Pack ·
+
+## Stage 2 · Pitches
+1. **Lantern** ...
+
+**Next: Stage 3, the full lyric. Say "go", pick again, or go back to the brief.**"""
+
+
+def test_gate_one_stage_status_and_next_line():
+    assert lint.stages(GATED) == [2]
+    assert lint.lint_gate(GATED, 2) == []
+    assert lint.lint_gate(GATED) == []
+    assert "expected stage 3, found [2]" in lint.lint_gate(GATED, 3)
+
+
+def test_gate_stage_0_may_carry_the_blank_brief_only():
+    ok = (
+        "Pick-up ▶ → Brief · → Pitches ·\n## Stage 0 · Pick-up\n## Stage 1 · The brief\n**Next: …**"
+    )
+    assert lint.lint_gate(ok, 0) == []
+    ran_ahead = ok.replace("**Next: …**", "## Stage 3 · First full lyric\n**Next: …**")
+    problems = lint.lint_gate(ran_ahead, 0)
+    assert "more than one stage in one reply: [0, 1, 3]" in problems
+
+
+def test_gate_missing_status_heading_and_next_line():
+    problems = lint.lint_gate("Here is a lyric.\nEnjoy!")
+    assert "no `## Stage N` heading" in problems
+    assert any("status line" in p for p in problems)
+    assert any("gate line" in p for p in problems)

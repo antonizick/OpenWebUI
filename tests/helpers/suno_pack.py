@@ -164,7 +164,11 @@ def lint_pack(
 
 def lint_brief(reply: str) -> list[str]:
     """Stage 1: one code block holding at least six numbered questions."""
-    numbered = [b for b in blocks(reply) if len(re.findall(r"^\s*\d+[.)]\s", b.text, re.M)) >= 6]
+    numbered = [
+        b
+        for b in blocks(reply)
+        if len(re.findall(r"^\s*(?:#{1,4}\s*)?\d+[.)]\s", b.text, re.M)) >= 6
+    ]
     if len(numbered) != 1:
         n = len(numbered)
         return [f"expected one brief code block with six or more numbered items, found {n}"]
@@ -190,6 +194,35 @@ def lint_draft(reply: str, banned: tuple[str, ...] | list[str] = ()) -> list[str
         problems.append("no weakest lines flagged")
     if OWN_JUDGMENT not in reply:
         problems.append("missing the sentence: " + OWN_JUDGMENT)
+    return problems
+
+
+_STAGE_HEAD = re.compile(r"^#{1,4}\s*Stage\s+(\d)", re.M)
+
+
+def stages(reply: str) -> list[int]:
+    """The stage numbers of the reply's `## Stage N` headings, in order."""
+    return [int(n) for n in _STAGE_HEAD.findall(reply)]
+
+
+def lint_gate(reply: str, expect: int | None = None) -> list[str]:
+    """One stage per reply (Stage 0 may carry the blank brief), a status line first and a
+    gate line last (the walk-through rules of the prompt, Phase 07c)."""
+    problems = []
+    found = stages(reply)
+    allowed = {0: {0, 1}}.get(expect if expect is not None else -1, set())
+    distinct = set(found)
+    if not found:
+        problems.append("no `## Stage N` heading")
+    elif len(distinct) > 1 and distinct != {0, 1}:
+        problems.append(f"more than one stage in one reply: {sorted(distinct)}")
+    if expect is not None and found and not distinct <= (allowed or {expect}):
+        problems.append(f"expected stage {expect}, found {sorted(distinct)}")
+    lines = [ln.strip() for ln in reply.strip().splitlines() if ln.strip()]
+    if not lines or "→" not in lines[0]:
+        problems.append("the first line is not a status line (Brief … → Pitches … → …)")
+    if not lines or "next" not in lines[-1].lower():
+        problems.append("the last line is not a gate line (Next: …)")
     return problems
 
 
