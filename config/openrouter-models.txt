@@ -15,5 +15,5 @@ google/gemini-4-carbon
 # Image-generation models, added 2026-11-14 (ADR-0024 follow-up, ADR-0025). Output is billed per image token, not per text token.
 google/gemini-3.1-flash-lite-image
 google/gemini-3.1-flash-image
-openai/gpt-5-image-mini
 openai/gpt-5-image
+# openai/gpt-5-image-mini removed 2026-12-02 (ADR-0031): no longer listed by OpenRouter.

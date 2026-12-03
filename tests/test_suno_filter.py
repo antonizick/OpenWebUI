@@ -68,7 +68,14 @@ def make(mod, tmp_path):
         for fid, (name, data, owner) in files.items():
             p = tmp_path / f"{fid}_{name}"
             p.write_bytes(data)
-            records[fid] = SimpleNamespace(id=fid, user_id=owner, path=str(p), filename=name)
+            ctype = "audio/mpeg" if name.endswith(".mp3") else "application/octet-stream"
+            records[fid] = SimpleNamespace(
+                id=fid,
+                user_id=owner,
+                path=str(p),
+                filename=name,
+                meta={"name": name, "content_type": ctype},
+            )
         f = mod.Filter()
         for k, v in valves.items():
             setattr(f.valves, k, v)
@@ -261,3 +268,15 @@ def test_source_has_no_network_or_write_calls():
 def test_valves_defaults(mod):
     v = mod.Filter().valves
     assert v.max_mb == 20.0 and v.formats == "mp3,wav,flac,m4a,ogg,aac"
+
+
+def test_bare_file_entry_is_looked_up(make):
+    # API callers may send only {"type": "file", "id": ...}; the record says what it is.
+    f = make({"a": ("clip.mp3", b"c", "u1"), "t": ("notes.txt", b"t", "u1")})
+    body = {
+        "messages": [{"role": "user", "content": "x"}],
+        "files": [{"type": "file", "id": "a"}, {"type": "file", "id": "t"}],
+    }
+    out = run(f, body)
+    assert out["messages"][-1]["content"][1]["input_audio"]["format"] == "mp3"
+    assert out["files"] == [{"type": "file", "id": "t"}]

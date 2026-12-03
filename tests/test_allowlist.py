@@ -24,7 +24,8 @@ def test_invalid_characters_rejected(bad):
 def test_shipped_file_is_the_confirmed_allowlist():
     # ADR-0014: the eight models Nick confirmed for owner question 1, plus the
     # four image-generation models added 2026-11-14 (ADR-0025), plus Gemini 4 Carbon for
-    # the Suno Style Writer (ADR-0029): 13 IDs.
+    # the Suno Style Writer (ADR-0029), minus gpt-5-image-mini that OpenRouter dropped
+    # (ADR-0031): 12 IDs.
     path = Path(__file__).parent.parent / "config" / "openrouter-models.txt"
     assert allowlist.load(path) == [
         "anthropic/claude-sonnet-5.5",
@@ -38,6 +39,5 @@ def test_shipped_file_is_the_confirmed_allowlist():
         "google/gemini-4-carbon",
         "google/gemini-3.1-flash-lite-image",
         "google/gemini-3.1-flash-image",
-        "openai/gpt-5-image-mini",
         "openai/gpt-5-image",
     ]
