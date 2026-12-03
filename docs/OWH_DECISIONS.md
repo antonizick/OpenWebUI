@@ -37,6 +37,7 @@ Lightweight ADRs. Append new decisions at the bottom, and never rewrite history:
 | ADR-0031 | 2026-12-02 21:02 CST | Drop `openai/gpt-5-image-mini` from the allowlist: OpenRouter no longer lists it | Accepted | 07b |
 | ADR-0032 | 2026-12-02 22:27 CST | Suno Lyric Writer: a second workspace model in the same chat, no filter, every capability off, managed by `owh-openrouter suno` | Accepted | 07c |
 | ADR-0033 | 2026-12-02 22:27 CST | Lyric Writer base model: Sonnet 5.5 only if a side-by-side shows a measurable gain over the cheaper model; Nick picks | Accepted | 07c |
+| ADR-0034 | 2026-12-03 10:03 CST | Lyric Writer walks one stage per reply, moves on only on explicit approval, shows a status line and a "Next:" gate, and can step back to any stage | Accepted | 07c |
 ---
 
 ## ADR-0001: Project prefix `OWH`
@@ -294,3 +295,18 @@ Lightweight ADRs. Append new decisions at the bottom, and never rewrite history:
 **Options considered.** (a) Sonnet 5.5 outright. (b) DeepSeek outright. (c) A side-by-side on the same invented brief, then Nick picks.
 **Decision.** (c), with Sonnet 5.5 as the choice **only if** it is measurably better: its lyric passes the pack linter where the other does not, or Nick, reading both, judges it clearly better. Otherwise the cheaper model is used. The phase confirms which model the hand-run session actually used and compares against that one. The base model is one constant in `suno.py`, so changing it later is an edit plus `suno install`.
 **Consequences.** Phase 07c records the side-by-side (cost, latency, linter results and Nick's pick) here and in findings §11. **Result (2026-12-02 23:26 CST):** the hand-run session used DeepSeek. On one invented four-turn session, both models passed the pack linter on brief, draft and pack. DeepSeek cost $0.0066 at 4–27 s per turn; Sonnet cost $0.3335 at 6–109 s per turn, mostly hidden reasoning. **Nick picked `OR.deepseek/deepseek-v4.1-flash-1017`** (`suno.LYRIC_UPSTREAM`). DeepSeek drifted from the brief's singer, so the prompt now pins brief item 1's singer as the narrator (findings §11.3).
+
+## ADR-0034: Lyric Writer walks one stage per reply and moves on only on explicit approval
+**Recorded.** 2026-12-03 10:03 CST (Phase 07c, Nick's feedback after the live session)
+**Context.** In the first live session, the Lyric Writer's first reply ran Stage 0, Stage 1 and a full Stage 3 lyric in one go, filling the brief itself from material already in the chat, and a later reply went from the received brief straight to pitches. Nick: "I'd like the 'Suno Lyric Writer' (SLW) To seek agreement from me before we push from phase 1 to 3 to 4 etc. […] it just took phase one and ran with it before I was in agreement already. So a more clear guidance and structured step through those processes would be helpful. Also probably the ability to change the user's mind and walk backwards through the process and re-accomplish some of the earlier steps would be desired." The 07c prompt had said "then go straight to Stage 1" and "then go to Stage 2".
+**Options considered.** (a) Prompt rules only: one stage per reply, explicit approval, a status line, a gate line, step back on request. (b) A Pipe Function or Filter that tracks the stage server-side and blocks out-of-order replies. (c) Leave it, and Nick steers by hand.
+**Decision.** (a). The prompt's first section, "How the session moves", sets six rules:
+- one stage per reply;
+- move forward only on explicit approval (answers, edits and picks are not approval: the stage is shown again and the question repeated);
+- a status line first (`Brief ✅ v2 → Pitches ▶ → Lyric · → Rewrites · → Pack ·`, ↺ for stages to redo);
+- a bold gate line last that starts with "Next:";
+- going back is always allowed ("back to the brief", "new pitches", "use draft v2"), with what stays locked stated and later stages marked ↺;
+- numbered versions of the brief and drafts.
+
+Stage 0 shows only the blank brief, and a pitch pick is restated and gated before the lyric. No new code runs in Open WebUI (ADR-0032 unchanged).
+**Consequences.** The pack linter gains `lint_gate()` (one stage per reply, status line, "Next:" line). An 8-turn scripted session on `deepseek/deepseek-v4.1-flash-1017` (rough answers, a correction, "go", a pitch pick without "go", "go", "back to the brief: …", "go") passed every gate for $0.0094 (findings §11.5). This is model behaviour, not enforcement: if it ever runs ahead, say "back to <stage>". (b) remains possible later if prompt rules prove unreliable.
