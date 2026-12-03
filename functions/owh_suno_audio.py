@@ -91,11 +91,27 @@ class Filter:
     def _formats(self) -> set[str]:
         return {f.strip().lower().lstrip(".") for f in self.valves.formats.split(",") if f.strip()}
 
-    def _is_audio(self, item: dict) -> bool:
+    async def _record(self, fid: str):
+        record = self._files().get_file_by_id(fid)
+        return await record if inspect.isawaitable(record) else record
+
+    async def _describe(self, item: dict) -> tuple[str, str, str] | None:
+        """(id, name, content_type) of an uploaded file; None for collections, notes, chats."""
         if not isinstance(item, dict) or item.get("type") in ("collection", "chat", "note"):
-            return False
-        _, name, ctype = _file_info(item)
-        return ctype.startswith("audio/") or _ext(name) in self._formats()
+            return None
+        fid, name, ctype = _file_info(item)
+        if fid and not name and not ctype:
+            # A bare {"type": "file", "id": ...} (API callers): ask Open WebUI what it is.
+            record = await self._record(fid)
+            meta = (getattr(record, "meta", None) or {}) if record is not None else {}
+            name = str(meta.get("name") or getattr(record, "filename", "") or "")
+            ctype = str(meta.get("content_type") or "").lower()
+        return fid, name, ctype
+
+    def _audio(self, info: tuple[str, str, str] | None) -> bool:
+        return info is not None and (
+            info[2].startswith("audio/") or _ext(info[1]) in self._formats()
+        )
 
     def _format(self, name: str, ctype: str) -> str:
         ext = _ext(name)
@@ -108,9 +124,7 @@ class Filter:
         return fmt
 
     async def _read(self, fid: str, name: str, user: dict | None) -> bytes:
-        record = self._files().get_file_by_id(fid)
-        if inspect.isawaitable(record):
-            record = await record
+        record = await self._record(fid)
         if record is None:
             raise AudioError(f"{name or fid}: the uploaded file is gone; attach it again.")
         uid = (user or {}).get("id")
@@ -137,12 +151,13 @@ class Filter:
             current = user_message.get("files") or []  # the UI: files of this message only
         else:
             current = body.get("files") or []  # API callers: the request's files
-        audio = [f for f in current if self._is_audio(f)]
-
         parts = []
         seen = set()
-        for item in audio:
-            fid, name, ctype = _file_info(item)
+        for item in current:
+            info = await self._describe(item)
+            if not self._audio(info):
+                continue
+            fid, name, ctype = info
             if not fid or fid in seen:
                 continue
             seen.add(fid)
@@ -171,5 +186,5 @@ class Filter:
         for holder in (body, metadata):
             files = holder.get("files")
             if isinstance(files, list):
-                holder["files"] = [f for f in files if not self._is_audio(f)]
+                holder["files"] = [f for f in files if not self._audio(await self._describe(f))]
         return body

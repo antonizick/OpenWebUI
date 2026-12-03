@@ -36,6 +36,21 @@ image models (config/web-search-exclude.txt) keep capabilities.web_search = fals
 ```
 Written by `owh-openrouter web-search on` (GET then full POST of `/api/v1/configs/models`, plus per-model fixes through `/api/v1/models/model/update` when needed; none were needed live). The live Open WebUI is v0.13.5 (findings §9.1).
 
+## Suno Style Writer (Phase 07b, ADR-0029, ADR-0030)
+```
+chat on "Suno Style Writer" (workspace model owh-suno-style-writer, base OR.google/gemini-4-carbon,
+                             system prompt config/suno/system-prompt.md, builtin_tools off)
+  MP3 upload ──> Open WebUI stores the file, local Whisper transcribes it (unchanged)
+  request ──> inlet of Filter Function owh_suno_audio (functions/owh_suno_audio.py, active, not global)
+              reads the file of THIS message from storage (size checked against max_mb)
+              ──> appends {"type":"input_audio","input_audio":{"data":<base64>,"format":"mp3"}}
+                  to the last user message
+              ──> drops audio files from body.files / metadata.files (no transcript, no RAG)
+          ──> OpenRouter /chat/completions ──> Google: Carbon hears the audio
+follow-ups ──> text only (the filter only takes files attached to the current message)
+```
+Installed by `owh-openrouter suno install` over the admin API (`/api/v1/functions/...`, `/api/v1/models/create`, `/model/update`, `/model/delete`); both objects carry `meta.owh = {managed: true, sha256}` and OWH changes nothing without it. The filter runs before Open WebUI's file handler (`utils/middleware.py`, findings §10.2). `remove` takes the Suno objects out first, because the model depends on the `OR.` connection.
+
 ## Real endpoints (Open WebUI 0.13.3, OpenRouter; see `docs/OWH_FINDINGS.md`)
 | Purpose | Endpoint |
 |---|---|
@@ -45,6 +60,8 @@ Written by `owh-openrouter web-search on` (GET then full POST of `/api/v1/config
 | Merged model list | `GET /api/models` (v0.13.5: with the global default merged in, findings §9.4) |
 | Global model defaults (v0.13.5) | `GET`, `POST /api/v1/configs/models` (all five fields, always; findings §9.2) |
 | One model's own row (v0.13.5) | `GET /api/v1/models/model?id=` (404 = no row), `POST /api/v1/models/model/update` (full ModelForm; findings §9.3) |
+| Workspace model create / delete (v0.13.5) | `POST /api/v1/models/create` (401 if the ID is taken), `POST /api/v1/models/model/delete` `{id}` (findings §10.4) |
+| Functions (v0.13.5, admin) | `GET /api/v1/functions/` (list, no code), `GET /api/v1/functions/id/{id}` (401 if missing), `POST /create`, `/id/{id}/update`, `/id/{id}/toggle` and `/toggle/global` (flip, not set), `GET`, `POST /id/{id}/valves[/update]`, `DELETE /id/{id}/delete` (findings §10.4) |
 | Local models installed | Ollama `GET http://127.0.0.1:11434/api/tags` |
 | Key check | OpenRouter `GET https://openrouter.ai/api/v1/key` (ADR-0013) |
 | Price list | OpenRouter `GET https://openrouter.ai/api/v1/models` (public; USD per token as strings) |
@@ -58,7 +75,9 @@ Testbed for rehearsals: `scripts/owh-testbed.sh` (image `$OWH_TESTBED_IMAGE`, el
 | Allowlist | `config/openrouter-models.txt` | in the repo, one model ID per line |
 | Pre-apply snapshots | `~/.local/state/owh/snapshots/*.json` (0600 in 0700; hold the prior connection config, so a prior key if there was one; retention ADR-0022) | one per writing `apply`, tagged with the Open WebUI URL; `remove` uses the earliest one for that URL (ADR-0015) |
 | Web-search snapshots | same directory, `"kind": "web_search"` | one per writing `web-search on`; `off` and `remove` restore from all of them for that URL, oldest value per setting |
-| Image-model exclusions | `config/web-search-exclude.txt` | shell-style ID patterns; listed models are never edited |
+| Web-search exclusions | `config/web-search-exclude.txt` | shell-style ID patterns (image models, `owh-suno-*`); listed models are never edited |
+| Suno snapshots | same directory, `"kind": "suno"` | one per writing `suno install`: the prior function (code, valves, flags) and model, or null; `suno remove` and `remove` use the earliest for that URL |
+| Suno filter and prompt | `functions/owh_suno_audio.py`, `config/suno/system-prompt.md` | in the repo; `suno install` re-applies after an edit (content hashes in `meta.owh.sha256`) |
 | Action log | `~/.local/state/owh/owh.log` (0600) | one line per run, no secrets (ADR-0016) |
 | Open WebUI config | `webui.db` config table, via the admin API only | never edited directly by `owh-openrouter`; the local-images installer writes the Images rows directly (ADR-0026) |
 | Launcher | `~/.local/bin/owh-openrouter` (`make install`) | an OS modification, in OSMods |
@@ -68,13 +87,14 @@ Nothing in the container, its systemd unit, `Super+Alt+O`, OCC or `open-webui-up
 ## Code map (`src/owh_openrouter/`)
 | Module | Role |
 |---|---|
-| `cli.py` | argparse and the six commands (`web-search` since 07a); prompts (`getpass`, `--password-stdin`); prints and logs only through `scrub()`; maps errors to exit codes 0–5 |
+| `cli.py` | argparse and the seven commands (`web-search` since 07a, `suno` since 07b); prompts (`getpass`, `--password-stdin`); prints and logs only through `scrub()`; maps errors to exit codes 0–5 |
 | `plan.py` | pure functions: R1 placement (`update`/`replace`/`append`), desired state for `apply` and `remove`, task-model choice, redacted `view()` and `diff()` |
-| `webui.py` | Open WebUI client: sign-in, `/openai/config[/update]` (always all four fields), `/api/v1/tasks/config[/update]` (whole object), `/api/models`, `/api/version`; v0.13.5 `/api/v1/configs/models` (all five fields) and `/api/v1/models/model[/update]` |
+| `webui.py` | Open WebUI client: sign-in, `/openai/config[/update]` (always all four fields), `/api/v1/tasks/config[/update]` (whole object), `/api/models`, `/api/version`; v0.13.5 `/api/v1/configs/models` (all five fields), `/api/v1/models/model[/update]`, model create/delete and Functions |
 | `websearch.py` | pure functions for `web-search`: the exclusion list, Open WebUI's merge and "starts on" rules, `plan_on`, `plan_off`, snapshot merging, diff views |
+| `suno.py` | pure functions for `suno`: the function and model forms with OWH's marker and hashes, `plan_install`, `plan_remove`, `status_report` |
 | `openrouter.py` | `GET /key` (401/402/429 mapped) and public `GET /models`; `per_million()` price formatting; `expiry_warning()` (ADR-0023) |
 | `net.py` | JSON over urllib: timeouts, no redirects, no proxy for loopback, scrubbed `HttpError`/`Unreachable`, URL checks (loopback Open WebUI, https OpenRouter) |
-| `snapshot.py` | 0600 snapshots in a 0700 dir, filtered by Open WebUI URL and kind (`apply`, `web_search`) |
+| `snapshot.py` | 0600 snapshots in a 0700 dir, filtered by Open WebUI URL and kind (`apply`, `web_search`, `suno`) |
 | `secrets.py` | key format check and cleaning, `redact()`, `register()`/`scrub()`, atomic 0600 key file |
 | `paths.py`, `allowlist.py`, `errors.py` | XDG dirs and permission checks; allowlist parsing; exit-code exceptions |
 
@@ -82,11 +102,16 @@ Nothing in the container, its systemd unit, `Super+Alt+O`, OCC or `open-webui-up
 apply:  allowlist + key file ──> OpenRouter /key, /models (validate)
         ──> Open WebUI signin, GET config/tasks/models ──> plan_apply ──> diff
         ──> (no change: stop) ──> snapshot ──> POST config, POST tasks ──> re-read and compare
-remove: earliest apply snapshot for this URL ──> signin, GET ──> plan_remove ──> POST ──> re-read
-        then, if any web-search snapshot exists: as web-search off
+remove: signin ──> as suno remove ──> if any web-search snapshot exists: as web-search off
+        ──> earliest apply snapshot for this URL ──> GET ──> plan_remove ──> POST ──> re-read
+suno install: exclusion list has owh-suno-* ──> signin ──> Carbon in /api/models? ──> GET function,
+        valves, model row ──> plan_install (refuse non-OWH objects) ──> snapshot ──> create/update
+        function, activate, valves, create/update model ──> re-read, status_report must be clean
+suno remove: earliest suno snapshot (or none = "did not exist") ──> plan_remove ──> delete model,
+        then function (only OWH-marked) or put the prior versions back ──> re-read
 web-search on:  signin ──> GET configs/models, /api/models, rows ──> plan_on ──> diff ──> snapshot
         ──> POST configs/models (whole object), POST model/update per fix ──> re-read, check every model
 web-search off: all web-search snapshots for this URL ──> plan_off ──> POST ──> re-read
 ```
 
-Tests live in `tests/` (`make check`, coverage gate 90 %). `tests/fakes/server.py` holds the fake Open WebUI and the fake OpenRouter (127.0.0.1, in-memory state, request log, failure injection), aligned with `docs/OWH_FINDINGS.md`. `tests/integration/test_testbed.py` (`make test-testbed`, `OWH_TESTBED=1`) runs apply → no-op apply → remove on the real testbed (v0.13.3 then, v0.13.5 now) with a fake OpenRouter on the host and compares the `config` table's `key, value` rows. `tests/integration/test_hardening.py` (same switch) recreates the testbed with `open-webui-upgrade`'s own recipe functions (R2), times `/api/models` against dead upstreams (R5) and records what a 402 looks like (findings §8). `tests/integration/test_web_search_testbed.py` (same switch) rehearses `web-search` on → no-op → off (byte-for-byte) → on → `remove`, plus a model added after `on` (findings §9.6). The testbed runs the live image (v0.13.5). Threats and key stores: `docs/OWH_THREAT-MODEL.md`.
+Tests live in `tests/` (`make check`, coverage gate 90 %). `tests/fakes/server.py` holds the fake Open WebUI and the fake OpenRouter (127.0.0.1, in-memory state, request log, failure injection), aligned with `docs/OWH_FINDINGS.md`. `tests/integration/test_testbed.py` (`make test-testbed`, `OWH_TESTBED=1`) runs apply → no-op apply → remove on the real testbed (v0.13.3 then, v0.13.5 now) with a fake OpenRouter on the host and compares the `config` table's `key, value` rows. `tests/integration/test_hardening.py` (same switch) recreates the testbed with `open-webui-upgrade`'s own recipe functions (R2), times `/api/models` against dead upstreams (R5) and records what a 402 looks like (findings §8). `tests/integration/test_web_search_testbed.py` (same switch) rehearses `web-search` on → no-op → off (byte-for-byte) → on → `remove`, plus a model added after `on` (findings §9.6). `tests/integration/test_suno_testbed.py` (same switch) uploads a generated MP3 and shows that a plain `OR.` chat gets no audio while Suno Style Writer sends exactly one `input_audio` part and no transcript, then `suno remove` and `remove` restore the rows byte-for-byte (findings §10.5). The testbed runs the live image (v0.13.5). Threats and key stores: `docs/OWH_THREAT-MODEL.md`.

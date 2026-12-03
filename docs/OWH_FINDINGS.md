@@ -253,6 +253,40 @@ Before: `models.default_metadata = {}`. Rows listing `web_search`: `qwen3:8b`, `
 ### 9.6 Testbed rehearsal (v0.13.5)
 Pinned model set, a workspace model with `defaultFeatureIds: ["code_interpreter"]`, a base-model row with `capabilities: {web_search: false, vision: true}`, an image-style model. `on` (global default plus the two per-model fixes; the image model untouched; `params`, name, base, `is_active`, owner, other capabilities and access grants unchanged) → no-op re-run (DB identical) → `status --json` with nothing "not as wanted" → a workspace model created afterwards starts on with no re-run → `off`: all 410 `config` rows byte-for-byte as before and every model's web-search fields restored → `on` → `remove`: restored again.
 
+## 10. Open WebUI 0.13.5: audio to Gemini 4 Carbon for the Suno Style Writer (Phase 07b, TS10)
+Code read in the live container `open-webui` (v0.13.5, `docker exec`, read-only), then measured on the v0.13.5 testbed (`tests/integration/test_suno_testbed.py`) and live. Web sources are cited with the date they were read.
+
+### 10.1 Before: an attached MP3 reaches no model as audio
+`routers/files.py:process_uploaded_file` matches `audio/*` against `audio.stt.supported_content_types` (live `[]`, which `utils/misc.py:strict_match_mime_type` turns into `audio/*`, `video/webm`), transcribes with the local faster-whisper (`audio.stt.engine = ""`, model `base`) and indexes the transcript; the raw file stays in storage. Live config, unchanged by this phase: `audio.stt.allowed_extensions = [mp3, wav, m4a, webm, ogg, flac, mp4, mpga, mpeg]`, `rag.file.max_size = null`, `rag.bypass_embedding_and_retrieval = false`, `rag.full_context = false`. BEFORELINE
+
+### 10.2 Where the filter runs, and how the transcript gets in
+`utils/middleware.py:process_chat_payload` (v0.13.5), in order:
+1. ~l. 2150: for a saved chat, the messages are reloaded from the DB with each message's `files` (`MESSAGE_REPLAY_KEYS`); images become `image_url` parts; audio does not.
+2. ~l. 2290: `process_messages_with_output(..., include_file_context)`: when native tools are in use (`metadata.include_file_context`, i.e. a UI session, not `function_calling: legacy`, and the model's `capabilities.builtin_tools` not false), `add_file_context` prefixes each user message with `<attached_files><file … name="song.mp3"/></attached_files>`, so the model can read the file (its transcript) through the built-in file tools. Then every message's `files` key is dropped.
+3. ~l. 2426: **filter inlets** (`utils/filter.py:process_filter_functions`), with `__metadata__` = the request metadata, whose `user_message.files` are the files of the message being sent (`main.py` ~l. 1291).
+4. ~l. 2511: `files = form_data.pop('files')`, then ~l. 2721 `metadata['files'] = files`.
+5. ~l. 2965: if `is_file_context_enabled` (`capabilities.file_context`, default: legacy function calling or no session) `chat_completion_files_handler` runs RAG over `metadata.files` and injects the matching transcript excerpts.
+
+So the filter (step 3) can still remove the audio from `body.files` before steps 4 and 5, which stops the RAG transcript; a filter with `file_handler = True` would drop all files, non-audio ones too, so the OWH filter removes only the audio entries. Step 2 happens before any filter, so the Suno model sets `capabilities.builtin_tools: false` (no `<attached_files>` tag with the file name, no file tools that could fetch the transcript) and `capabilities.file_context: true` (non-audio attachments still arrive as text). The filter takes the audio from `user_message.files` (the UI), else `body.files` (API callers), so a follow-up turn carries no audio.
+
+### 10.3 The `input_audio` part
+Open WebUI already builds `{"type": "input_audio", "input_audio": {"data": <base64>, "format": "mp3"}}` for speech-to-text through a chat-completions provider (`routers/audio/__init__.py` ~l. 1256). `routers/openai.py` rewrites content parts only for connections with `api_type: "responses"` (~l. 1300–1340); OWH's connection is chat completions, so the part goes to OpenRouter unchanged (shown on the testbed, §10.5). OpenRouter's audio guide (read 2026-12-02 20:33 CST, https://openrouter.ai/docs/guides/overview/multimodal/audio): audio must be base64 (raw, not a data URI), URLs are not accepted, Chat Completions accepts any format string the provider supports (`wav`, `mp3`, `aiff`, `aac`, `ogg`, `flac`, `m4a`, …); no size limit is stated. `google/gemini-4-carbon` (public `/models`, 2026-12-02 20:30 CST): input `audio, file, image, text, video`, context 1,048,576, prompt $4.00/M, completion $20.00/M, audio $4.00/M, `input_audio_cache` $0.20/M.
+
+### 10.4 Functions and workspace models (admin API, v0.13.5)
+- `POST /api/v1/functions/create` `{id, name, content, meta}`: the ID must be an identifier (lower-cased); the type comes from the code (`class Filter` = `filter`); `meta.manifest` is set from the docstring frontmatter; extra `meta` keys are kept (`FunctionMeta` allows extra), which is where OWH keeps `meta.owh = {managed, sha256}`. A new function is **inactive**. The content passes through `replace_imports`, so OWH compares its own hash, not the stored text.
+- `GET /api/v1/functions/` lists without code; `GET /id/{id}` returns the code, and a missing ID answers **401** "not found" (so OWH checks the list first). `/id/{id}/toggle` and `/toggle/global` **flip** the flag (OWH reads it first). `/id/{id}/valves/update` validates against the `Valves` class and stores only set fields. `DELETE /id/{id}/delete`.
+- A model's filters are `meta.filterIds`; inactive filters are skipped; a filter without a `toggle` attribute always runs.
+- `POST /api/v1/models/create` takes a `ModelForm` (401 if the ID is taken); `POST /api/v1/models/model/delete` `{id}` (401 if missing).
+
+### 10.5 Testbed rehearsal (v0.13.5)
+REHEARSAL
+
+### 10.6 Suno's field limits (read 2026-12-02 20:33 CST)
+Suno's help center has no official character limit for **Style of Music** or **Exclude styles** and no rule on artist names: "What's new in v6?" (https://help.suno.com/en/articles/13924801), "v6 FAQ" (https://help.suno.com/en/articles/13924481) and "How do I exclude elements of a song?" (https://help.suno.com/en/articles/3161921, "Enter any information (instruments, etc) that you do not want in your track") give none. A third-party lexicon (https://calrogk.de/mastering/en/lexicon/fields-and-limits/) reports about 200 characters for Style in v5.5 and "up to 1000" in v6, and Exclude styles as a short list (3 to 5 terms), and warns that Suno changes these often. So OWH uses the phase's defaults: Style at most 1000 characters (aim 200–600), Exclude styles at most 1000 (aim 150–400), no artist, band, song or album names in either; Nick checks the counter in Suno's composer.
+
+### 10.7 Live and cost
+LIVE
+
 ## Summary of spec impact
 | Spec item | Finding | Action |
 |---|---|---|

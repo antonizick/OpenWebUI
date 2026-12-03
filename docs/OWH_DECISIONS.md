@@ -34,6 +34,7 @@ Lightweight ADRs. Append new decisions at the bottom, and never rewrite history:
 | ADR-0028 | 2026-12-02 13:07 CST | Web-search default via the global model default and a new `owh-openrouter web-search` subcommand | Accepted (amended 2026-12-02 14:51 CST) | 07a |
 | ADR-0029 | 2026-12-02 20:17 CST | Suno Style Writer: Gemini 4 Carbon on the allowlist, an audio-passthrough Filter Function and a Workspace model, managed by `owh-openrouter suno` | Accepted | 07b |
 | ADR-0030 | 2026-12-02 20:17 CST | Uploaded MP3s follow the account privacy default (ADR-0019); no per-model data-collection opt-out | Accepted | 07b |
+| ADR-0031 | 2026-12-02 21:02 CST | Drop `openai/gpt-5-image-mini` from the allowlist: OpenRouter no longer lists it | Accepted | 07b |
 ---
 
 ## ADR-0001: Project prefix `OWH`
@@ -270,4 +271,11 @@ Lightweight ADRs. Append new decisions at the bottom, and never rewrite history:
 **Options considered.** (a) Deny data collection for this model's requests only: more private, but a request can fail if no Carbon provider qualifies. (b) Keep the account default.
 **Decision.** (b), Nick's choice. No per-model provider routing is set.
 **Consequences.** Uploaded audio may be logged or used for training by the upstream provider, the same as any `OR.` chat (S4, ADR-0019). The user guide and SECURITY say so next to the Suno section. Revisit with a new ADR if Nick wants the opt-out later.
+
+## ADR-0031: Drop `openai/gpt-5-image-mini` from the allowlist
+**Recorded.** 2026-12-02 21:02 CST (Phase 07b, Nick's choice)
+**Context.** The first real `apply` of Phase 07b (testbed, real key) refused the allowlist: `unknown model ID(s) in the allowlist: openai/gpt-5-image-mini`. OpenRouter's public `/models` (2026-12-02 20:55 CST, 469 models) no longer lists it; it lists `openai/gpt-5-image` and a newer `openai/gpt-5.4-image-2`. The ID was added on 2026-11-14 (ADR-0025). `apply` validates every ID, so the whole allowlist, including the new `google/gemini-4-carbon`, could not be applied live until this was fixed. Chats on the dead model would fail anyway.
+**Options considered.** (a) Drop it (12 IDs). (b) Swap in `openai/gpt-5.4-image-2` (unpriced and untested here). (c) Block the phase.
+**Decision.** (a), Nick's choice in the Phase 07b session.
+**Consequences.** Three `OR.` image models remain (`gemini-3.1-flash-lite-image`, `gemini-3.1-flash-image`, `gpt-5-image`), plus `Local Image (RealVisXL)`. The live `apply` removes `OR.openai/gpt-5-image-mini` from the picker; its per-model row (Built-in Tools off, ADR-0025) stays in Open WebUI, unused. The user guide's cheat sheet and "Make images" are updated. A replacement can be added later like any model (guide, "Add or remove a model").
 

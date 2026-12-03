@@ -7,7 +7,7 @@
 | Asset | Why it matters | Where it lives |
 |---|---|---|
 | **Dedicated OpenRouter key** | Spends money from the OpenRouter account credit, which the AI Provider Switch key shares. Its `limit` is $50/month and it expires 2027-11-13; both are set by Nick on openrouter.ai (ADR-0018). | See §3 |
-| **Chats and uploaded files** | Private conversations, documents and RAG excerpts. | `webui.db` and `uploads/` in the `open-webui` volume, plus every backup of it |
+| **Chats and uploaded files** | Private conversations, documents and RAG excerpts; since Phase 07b also audio files (MP3s) attached to Suno Style Writer, which leave the laptop whole (T15). | `webui.db` and `uploads/` in the `open-webui` volume, plus every backup of it |
 | **Open WebUI admin account** | The only account (signup off, default role `pending`). An admin session can read every connection key in clear text (`GET /openai/config`) and can point the connection at any URL. | `user`/`auth` tables; the password is in Nick's head or password manager only |
 | **Open WebUI's `WEBUI_SECRET_KEY`** | Signs session JWTs; anyone who has it can mint an admin session. | Container env (`docker inspect`), not managed by OWH |
 
@@ -55,7 +55,8 @@
 | T11 | An upgrade loses or resets the connection | stored config wins over env; recreate with `open-webui-upgrade`'s own recipe functions kept every OWH row (findings §8.2) | Only `ENABLE_PERSISTENT_CONFIG=false` would change this; nothing sets it. |
 | T12 | The key expires (2027-11-13) and `OR.` chats start failing | `set-key` and `status` warn from 30 days before `expires_at` (Phase 06); rotation steps in SECURITY.md | Nick has to run `status` (or see the failure) to notice. |
 | T14 | Web-search queries leave the laptop for every non-image chat, local ones included (Phase 07a, ADR-0027) | the query is written by the local task model and goes to DuckDuckGo only; the chat itself of a local model stays local; Web Search can be switched off per chat; `web-search off` undoes the default; image models are excluded | DuckDuckGo sees a short query derived from each prompt and the laptop's public IP. Accepted by Nick (spec amendment v5). Low-medium. |
-| T13 | A bad `apply` (or `web-search on`) breaks the live config | dry run, snapshot before the first write, verify after, `remove` restores only OWH's slot (ADR-0015); a full pre-OWH DB backup | Low. |
+| T13 | A bad `apply` (or `web-search on`, `suno install`) breaks the live config | dry run, snapshot before the first write, verify after, `remove` restores only OWH's slot (ADR-0015) and only OWH-marked Suno objects; a full DB backup before each live change | Low. |
+| T15 | OWH code runs inside Open WebUI with server rights (Phase 07b, ADR-0029): the `owh_suno_audio` Filter Function can read any stored file and sees every request to the Suno model; and attached audio files leave the laptop | the filter is one small, reviewed file in the repo (`functions/owh_suno_audio.py`), stdlib plus Open WebUI's own `Files`/`Storage`; no network calls, no writes, no logging (enforced by a unit test that scans the source); it reads only files attached to the current message and owned by the caller (or an admin); size-checked before reading; attached to one model, never global (`suno status` flags global or inactive); `suno install` overwrites drift and refuses a same-ID function it did not make; Functions are admin-only in Open WebUI | Anyone with the admin password could edit the filter in the UI (as with any Function); `suno status` would show "differs from the repo". The whole audio file goes to OpenRouter and Google and may be logged or used for training (ADR-0030); a commercial recording is then in their hands. Accepted by Nick. Low-medium. |
 
 ## 5. S6: port 8080 under host networking
 **Facts (2026-11-13 13:45 CST, read-only):** the container sets no `HOST`, so uvicorn binds `0.0.0.0:8080` while it runs. Interfaces: a Wi-Fi LAN interface, `tailscale0`, Docker bridges. `ufw` is active with `DEFAULT_INPUT_POLICY="DROP"` and no allow rule for 8080 (allow rules exist only for 53317 and Docker DNS, plus `clbr0` for another project). Open WebUI: one user (admin), `ui.enable_signup=false`, default role `pending`, `auth.enable_api_keys=false`. Whether `tailscaled`'s own `ts-input` rules accept tailnet traffic before ufw sees it could not be checked without root.
@@ -82,6 +83,7 @@
 - Chats with `OR.` models go to OpenRouter and to providers that may log or train (ADR-0019).
 - Spend is bounded only by the key's limit on openrouter.ai, which Nick owns (ADR-0018).
 - Every non-image chat starts with Web Search on, so a query derived from the prompt goes to DuckDuckGo unless switched off per chat (ADR-0027, T14).
+- OWH's audio filter runs inside Open WebUI, and audio attached to Suno Style Writer goes whole to OpenRouter and Google under the account's logging/training setting (ADR-0029, ADR-0030, T15).
 
 ## 8. Found outside OWH's scope (reported, not changed)
 - `~/.bash_history` holds one line `ai-provider set-key sk-or-v1-…` with the **AI Provider Switch** key (a different key; the OWH key is not in it). Suggested fix for Nick: remove that line (`history -d` or edit the file), then consider rotating that key.

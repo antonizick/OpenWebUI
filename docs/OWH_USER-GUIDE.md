@@ -16,7 +16,7 @@ Prices and context sizes are the live values from OpenRouter on 2026-11-13 (`owh
 
 **Cost key:** 🆓 free · 💲 under $0.50 per million output tokens · 💲💲 $0.50–$5 · 💲💲💲 above $5.
 
-**Output categories** say what a model gives back, not what it can read (that is the Input column): *Text (LLM)* = written answers in a chat · *Code* = it writes and fixes programs well · *Image generation* = it draws pictures (and edits ones you attach) · *Embeddings* = it turns text into number vectors for document search and is not a chat model. The tags come from the vendor descriptions and the capabilities each model reports, not benchmarks. No model on your list outputs audio or video.
+**Output categories** say what a model gives back, not what it can read (that is the Input column): *Text (LLM)* = written answers in a chat · *Code* = it writes and fixes programs well · *Image generation* = it draws pictures (and edits ones you attach) · *Embeddings* = it turns text into number vectors for document search and is not a chat model. The tags come from the vendor descriptions and the capabilities each model reports, not benchmarks. No model on your list outputs audio or video. **Audio input in a normal chat:** Open WebUI never sends an attached MP3 to any model; it transcribes it locally with Whisper and passes only the words (findings §10.1). The only exception is **Suno Style Writer**, whose filter sends the audio itself.
 
 ### Local models (Ollama): free, private, offline
 They run on the laptop's RTX 2070 (8 GB), cost nothing per chat and send nothing off the machine. Pick them for anything private.
@@ -31,13 +31,14 @@ They run on the laptop's RTX 2070 (8 GB), cost nothing per chat and send nothing
 | `Local Image (RealVisXL)` (added 2026-11-16) | qwen3:4b-instruct + RealVisXL 5 Lightning (SDXL, 6.9 GB) | 262 K | **Image generation** | Free, private photoreal pictures; about 10 s each once warm. See "Make images locally" | First picture after a pause takes 25–50 s; cannot edit an uploaded photo; poor at readable lettering; less good than the cloud models at following long, exact instructions | 🆓 |
 
 ### OpenRouter models (`OR.` prefix): cloud, paid per use unless marked free
-Your chat goes to OpenRouter and the model's provider. The first eight (text models) all accept tool calls and have a reasoning mode. The last four (**image makers**, added 2026-11-14) draw pictures; see "Make images" below.
+Your chat goes to OpenRouter and the model's provider. The first nine (text models) all accept tool calls and have a reasoning mode. The last three (**image makers**, added 2026-11-14; `gpt-5-image-mini` was dropped on 2026-12-02 because OpenRouter no longer offers it, ADR-0031) draw pictures; see "Make images" below.
 
 | Model (picker ID) | Context | Input | Cost in / out per M tokens | Output categories | Good at | Not good at | Cost |
 |---|---|---|---|---|---|---|---|
 | `OR.anthropic/claude-sonnet-5.5` | 1 M | text, images, files | $2.00 / $10.00 | Text (LLM), Code | Best all-round pick: building features, fixing bugs, careful writing, well-scoped everyday work | The priciest of the eight (about 20× Haiku); overkill for quick questions | 💲💲💲 |
 | `OR.anthropic/claude-haiku-5.5` | 1 M | text, images, files | $0.10 / $0.50 | Text (LLM), Code | Fast and cheap for high-volume work: summaries, quick coding help, browser-style tasks | Less depth than Sonnet on hard, multi-step problems | 💲💲 |
-| `OR.google/gemini-4-hydrogen` | 1 M | text, images, files, **audio, video** | $1.50 / $7.50 | Text (LLM), Code | The only one here that takes audio and video; huge inputs; agent workflows and coding at lower cost and latency than Google's larger models | Mid-priced for what it is; a "workhorse" tier, not Google's top model | 💲💲💲 |
+| `OR.google/gemini-4-hydrogen` | 1 M | text, images, files (audio and video only through the API, see below) | $1.50 / $7.50 | Text (LLM), Code | Huge inputs; agent workflows and coding at lower cost and latency than Google's larger models | Mid-priced for what it is; a "workhorse" tier, not Google's top model. An MP3 attached in a normal chat reaches it only as a lyrics transcript | 💲💲💲 |
+| `OR.google/gemini-4-carbon` (added 2026-12-02) | 1 M | text, images, files (audio and video only through the API or **Suno Style Writer**) | $4.00 / $20.00 (audio $4.00 / M) | Text (LLM), Code | Google's top Gemini 4 tier; listens to music for **Suno Style Writer** (see "Suno style prompts from an MP3") | The priciest text model here; for plain chats Hydrogen or Sonnet are cheaper | 💲💲💲 |
 | `OR.openai/gpt-6.1-terra` | 1 M | text, images, files | $1.00 / $5.00 | Text (LLM), Code | A second vendor's view; everyday agent, coding and writing work; understanding screenshots | Mid-tier (OpenAI's larger GPT-6.1 Sol is not on the list); replies capped at 128 K tokens | 💲💲 |
 | `OR.deepseek/deepseek-v4.1-flash-1017` | 1 M | text, images | $0.038 / $0.50 | Text (LLM) | Cheapest long-input option; sparse mixture-of-experts built for cost | A dated snapshot (17 Oct 2026) that will not improve; a Chinese provider, so mind what you send | 💲💲 |
 | `OR.xiaomi/mimo-v2.6-pro` | 1 M | text, images, video, audio | $0.435 / $0.87 | Text (LLM) | Xiaomi's flagship (over 1 T parameters) aimed at demanding tasks, with multimodal input, at a low price | Newest and least proven of the set; a Chinese provider | 💲💲 |
@@ -45,7 +46,6 @@ Your chat goes to OpenRouter and the model's provider. The first eight (text mod
 | `OR.google/gemma-4-31b-it:free` | 262 K | text, images, video | **free** | Text (LLM) | Costs nothing; 31B model with a thinking mode and image input | **Rate-limited**; free endpoints may log prompts; replies capped at 32 K tokens; only about a quarter of the context of the others | 🆓 |
 | `OR.google/gemini-3.1-flash-lite-image` ("Nano Banana 2 Lite") | 66 K | text, images | text $0.25 / $1.50; **images $30 / M image tokens, about 3.4¢ per picture (measured)** | **Image generation**, Text (LLM) | Cheapest and fastest image maker; quick drafts and ideas; editing an image you upload | Lower polish than the others; small context (66 K), so not for long chats | 💲💲💲 |
 | `OR.google/gemini-3.1-flash-image` ("Nano Banana 2") | 131 K | text, images | text $0.50 / $3.00; **images $60 / M image tokens, about 7¢ per picture (estimate)** | **Image generation**, Text (LLM) | Google's best image quality at "Flash" speed; generating and editing pictures | About twice the price of Lite per picture | 💲💲💲 |
-| `OR.openai/gpt-5-image-mini` | 400 K | text, images, files | text $2.50 / $2.00; **images $8 / M image tokens (picture cost not measured)** | **Image generation**, Text (LLM) | OpenAI's image maker with good instruction following, including text inside pictures; the cheapest per image token | Newer and less tested here; the picture cost per image is not measured yet | 💲💲💲 |
 | `OR.openai/gpt-5-image` | 400 K | text, images, files | text $10 / $10; **images $40 / M image tokens (picture cost not measured)** | **Image generation**, Text (LLM) | The best of OpenAI's image models for careful instructions and detail | The most expensive way to make a picture; overkill for sketches | 💲💲💲 |
 
 **Roughly what one chat costs** (about 2,000 words in, 700 out; 2 K tokens in, 1 K out): Sonnet 1.4¢, Gemini 1.1¢, GPT Terra 0.7¢, MiMo 0.17¢, Haiku 0.07¢, DeepSeek 0.06¢, GLM 0.016¢, Gemma free. Long conversations cost more because the whole history is sent each turn.
@@ -57,10 +57,11 @@ Your chat goes to OpenRouter and the model's provider. The first eight (text mod
 | A quick answer, cheaply | `OR.anthropic/claude-haiku-5.5` or `OR.z-ai/glm-5.3-flash` |
 | My best answer on code or writing | `OR.anthropic/claude-sonnet-5.5` |
 | A second opinion | `OR.openai/gpt-6.1-terra` |
-| Work with audio, video or a huge file | `OR.google/gemini-4-hydrogen` |
+| Work with a huge file | `OR.google/gemini-4-hydrogen` |
+| Turn an MP3 into a Suno Style and Exclude styles phrase | `Suno Style Writer` |
 | Try a cloud model for nothing | `OR.google/gemma-4-31b-it:free` |
 | Make a picture, free and private | `Local Image (RealVisXL)` |
-| Make a picture with exact instructions, text in it, or by editing a photo | `OR.google/gemini-3.1-flash-lite-image` (cheapest), then the other three |
+| Make a picture with exact instructions, text in it, or by editing a photo | `OR.google/gemini-3.1-flash-lite-image` (cheapest), then the other two |
 
 Every `OR.` model, free or paid, sends your chat off the laptop (ADR-0019). Local models are the only ones that stay private.
 
@@ -88,7 +89,7 @@ Then refresh the browser tab. `owh-openrouter status` should now show 12 OpenRou
 
 **Tips**
 - Be specific about subject, style (photo, watercolour, flat icon, pixel art), mood, colours and shape (square, wide, tall).
-- For writing inside a picture (a sign, a logo) try `OR.openai/gpt-5-image-mini`; it is the strongest here at following exact instructions. The Gemini models are the cheaper way to draw ideas.
+- For writing inside a picture (a sign, a logo) try `OR.openai/gpt-5-image`; OpenAI's image models are the strongest here at following exact instructions. The Gemini models are the cheaper way to draw ideas.
 - Keep image chats short. Every turn resends the whole chat, and the earlier pictures count as input.
 - Use a fresh chat for each new picture idea, and check the cost on openrouter.ai Activity after your first few.
 
@@ -135,11 +136,11 @@ The DB backup taken before the live change is `~/.local/share/open-webui-backups
 **If no picture appears:** run `owh-local-images.sh status`. Check `journalctl --user -u owh-comfyui -n 50` for the engine log (an exit code of 75 means P11 held the GPU), and `docker logs open-webui 2>&1 | grep -i comfy` for Open WebUI's side.
 
 ## Web search by default
-Since 2026-12-02 14:43 CST (Phase 07a, ADR-0027, ADR-0028), a **new chat on any non-image model opens with Web Search already on**: the local Ollama models, workspace models like `Qwen3 8B (Web)` and all eight `OR.` text models. The five image models (`OR.…-image`, `Local Image (RealVisXL)`) stay off, since a search would only slow pictures down.
+Since 2026-12-02 14:43 CST (Phase 07a, ADR-0027, ADR-0028), a **new chat on any non-image model opens with Web Search already on**: the local Ollama models, workspace models like `Qwen3 8B (Web)` and all nine `OR.` text models. The four image models (`OR.…-image`, `Local Image (RealVisXL)`) and **Suno Style Writer** stay off, since a search would only slow them down.
 - **Per chat:** click Web Search in the input bar to switch it off (or on) for that chat. When you pick several models at once, it starts on only if all of them would.
 - **What leaves the laptop:** with Web Search on, the local task model writes a short query from your prompt and Open WebUI sends it to DuckDuckGo, even on a local model. Switch it off for anything private (SECURITY.md).
 - **New models** (an `ollama pull`, a new workspace model, a new `OR.` ID) start with it on automatically: OWH sets Open WebUI's *global model default* (Admin Settings › Models, the defaults for all models), which fills in every model that has no setting of its own.
-- **Which models count as image models:** the patterns in `config/web-search-exclude.txt` (`OR.*-image`, `OR.*-image-*`, `local-image-*`). Those models are never edited. They stay off because their own settings have Web Search switched off. If you add an image model that does not match, add a line there.
+- **Which models are excluded:** the patterns in `config/web-search-exclude.txt` (`OR.*-image`, `OR.*-image-*`, `local-image-*`, `owh-suno-*`). Those models are never edited. They stay off because their own settings have Web Search switched off. If you add an image model that does not match, add a line there.
 
 ```
 owh-openrouter web-search status            # global default, and per model: own setting, new chat on/off, excluded
@@ -150,6 +151,40 @@ owh-openrouter web-search off               # put back exactly what `on` changed
 Run them in a terminal window (hidden password prompt). `on` also fixes a non-image model whose own settings would keep it off (its own Default Features list without Web Search, or the Web Search capability unticked). If you later turn Web Search off for one model on purpose in its own settings, `on` would turn it back on; leave `on` alone afterwards, or add that model to the exclusion file.
 
 The DB backup taken before the live change is `~/.local/share/open-webui-backups/webui.db.20261202-1427.pre-websearch.bak` (0600; same backup command as in "What was run on the live instance" below).
+
+## Suno style prompts from an MP3
+Since Phase 07b (ADR-0029, ADR-0030), the picker has **Suno Style Writer**. Attach one or more songs and it writes the two things Suno's Custom mode asks for: a **Style** phrase and an **Exclude styles** phrase. Google's Gemini 4 Carbon listens to the actual audio (instruments, tempo, vocals, production), not a transcript.
+
+**How to use it**
+1. New chat, pick **Suno Style Writer**.
+2. Attach an MP3 (paperclip or drag and drop; WAV, FLAC, M4A, OGG and AAC work too), type a short note if you like ("upbeat, for a summer single"), and send. Several files give one blended style.
+3. You get a short **Analysis**, then two code blocks, **Style** and **Exclude styles**, and their character counts. Copy each block into the matching Suno field (Custom mode; Exclude styles is under Advanced Options).
+4. Follow up in the same chat to adjust: "darker", "less polished", "give me 3 variations". Follow-ups are text only and cheap: the audio is sent only with the message it was attached to. To have it listen again, attach the file again.
+
+**What it costs:** audio is billed as input tokens at $4.00 per M, plus the written answer at $20.00 per M. COSTLINE
+
+**What leaves the laptop:** the whole audio file goes to OpenRouter and Google and may be logged or used for training (the account default, ADR-0019 and ADR-0030). Do not attach anything you would not hand to Google. The upload itself also runs the local Whisper transcription, as for any audio file; the transcript stays in Open WebUI and is not sent to Carbon.
+
+**Limits:** 20 MB per file (a 4-minute 320 kbps MP3 is about 10 MB). Suno's Style field takes up to about 1000 characters in current versions and Exclude styles is best kept short; Suno publishes no official limit, so check the counter in Suno's composer (findings §10.6). The writer never names artists, bands or songs and never quotes lyrics.
+
+**Troubleshooting**
+| Symptom | Fix |
+|---|---|
+| "I didn't receive any audio" | You sent a message with no audio attached, or a follow-up. Attach the MP3 to this message. |
+| "… is N MB; the limit is 20 MB" | Export a 128 kbps MP3 or trim the song (any audio editor or `ffmpeg -i in.mp3 -b:a 128k out.mp3`). |
+| "Convert it to MP3" | The file type is not one the filter sends. Convert it to MP3. |
+| Suno Style Writer is missing from the picker | `owh-openrouter suno status` in a terminal window; then `owh-openrouter apply` (if Carbon is missing) and `owh-openrouter suno install`. |
+| The answer describes only lyrics | The filter did not run: `suno status` shows whether it is active and attached. Run `suno install`. |
+
+**Tune it:** the instructions are in `config/suno/system-prompt.md` and the filter in `functions/owh_suno_audio.py` (main checkout). After editing either, run `owh-openrouter suno install` in a terminal window: it updates the model and filter in place (snapshot first) and a re-run changes nothing. Edits made in Open WebUI's admin screens are overwritten by the next `install`.
+
+```
+owh-openrouter suno status               # filter and model present, active, not global, match the repo
+owh-openrouter suno install --dry-run    # what would change
+owh-openrouter suno install              # snapshot, write, verify; needs OR.google/gemini-4-carbon (run apply first)
+owh-openrouter suno remove               # delete the model and filter (only what OWH made)
+```
+**Undo:** `owh-openrouter suno remove` (or the full `remove`, which does it first). The live DB backup taken before the change is BACKUPLINE.
 
 ## Add or remove a model
 1. Edit `config/openrouter-models.txt` in the main checkout (one OpenRouter ID per line, `#` comments allowed). Find IDs and prices with `owh-openrouter models --search TEXT`.
@@ -221,7 +256,7 @@ owh-openrouter remove                    # restore from the earliest snapshot of
 owh-openrouter remove --snapshot FILE    # or a specific one (one step back)
 owh-openrouter remove --delete-key       # also delete ~/.config/owh/openrouter.key (asks first; --yes skips the question)
 ```
-`remove` restores only what OWH changed: its connection slot, the OpenAI on/off switch and the cloud task model. Connections you added later stay. The snapshot is kept. A second `remove` does nothing. If you delete the key file, also revoke the key on openrouter.ai.
+`remove` restores only what OWH changed, in this order: the Suno Style Writer model and filter (deleted), the web-search default, then its connection slot, the OpenAI on/off switch and the cloud task model. Connections you added later stay. The snapshot is kept. A second `remove` does nothing. If you delete the key file, also revoke the key on openrouter.ai.
 
 ## 7. Rotate the key
 Do this before `expires_at` (the live key expires 2027-11-13; `status` warns from 30 days before).
@@ -262,11 +297,13 @@ Do this before `expires_at` (the live key expires 2027-11-13; `status` warns fro
 | The launcher fails after the repo moved | `make install` hard-codes the directory it ran from. Run it again from the main checkout. |
 | A new chat starts with Web Search off on a text model | Reload the tab. Run `owh-openrouter web-search status`: if the model is "not as wanted", run `web-search on`. If you combined it with an image model, that is expected. |
 | `web-search on` exits 5 | A partial change. Run `owh-openrouter web-search off`, then `on` again. |
+| `suno install` exits 5 | A partial change. Run `owh-openrouter suno remove`, then `install` again. |
+| `suno install` exits 3 "not made by OWH" | A Function `owh_suno_audio` or model `owh-suno-style-writer` already exists that OWH did not create. Rename or delete it in Open WebUI first. |
 | The setup vanished after an Open WebUI upgrade | It should not: it is stored in the volume and survives `open-webui-upgrade` (findings §8.2). Run `status`, then `apply`. |
 
 ## Full undo
 Do as much as you want, in this order:
-1. `owh-openrouter remove`: restores the connection slot, the OpenAI on/off switch and the cloud task model (surgical, ADR-0015), then the web-search default (as `web-search off` does). To undo only web search, run `owh-openrouter web-search off`.
+1. `owh-openrouter remove`: deletes the Suno Style Writer model and its filter (as `suno remove` does), restores the web-search default (as `web-search off` does), then the connection slot, the OpenAI on/off switch and the cloud task model (surgical, ADR-0015). To undo only one part, run `owh-openrouter suno remove` or `owh-openrouter web-search off`.
 2. `owh-openrouter remove --delete-key`: also deletes `~/.config/owh/openrouter.key`. Then revoke the key on openrouter.ai.
 3. `make uninstall` (from the main checkout): removes `~/.local/bin/owh-openrouter`.
 4. Last resort: restore the pre-OWH database backup (see "Full restore" below). This discards chats made since 2026-11-13 12:58 CST.
@@ -278,8 +315,8 @@ Do as much as you want, in this order:
 | `--openrouter-url URL` | default `https://openrouter.ai/api/v1`; https unless it is a loopback URL (tests) |
 | `--state-dir`, `--config-dir` | default `~/.local/state/owh`, `~/.config/owh` |
 | `--timeout S` | seconds per request (default 15) |
-| `--json` | machine-readable output (`models`, `status`, `web-search status`) |
-| `--email`, `--password-stdin` | admin login for `apply`, `status`, `remove`, `web-search`; `--password-stdin` reads one line from stdin (for scripts) |
+| `--json` | machine-readable output (`models`, `status`, `web-search status`, `suno status`) |
+| `--email`, `--password-stdin` | admin login for `apply`, `status`, `remove`, `web-search`, `suno`; `--password-stdin` reads one line from stdin (for scripts) |
 
 Global options go **before** the command: `owh-openrouter --webui-url http://127.0.0.1:18080 apply`.
 
@@ -289,7 +326,7 @@ Global options go **before** the command: `owh-openrouter --webui-url http://127
 - 2 usage;
 - 3 refused (remote URL, open permissions, key already stored, no snapshot);
 - 4 failed, nothing changed;
-- 5 failed after a partial change (run `owh-openrouter remove`, or `web-search off` after a failed `web-search on`).
+- 5 failed after a partial change (run `owh-openrouter remove`, `web-search off` after a failed `web-search on`, or `suno remove` after a failed `suno install`).
 
 ## Where things are
 | What | Where |
@@ -300,3 +337,4 @@ Global options go **before** the command: `owh-openrouter --webui-url http://127
 | Allowlist | `config/openrouter-models.txt` in the repo |
 | Web-search image exclusions | `config/web-search-exclude.txt` in the repo |
 | Web-search snapshots | `~/.local/state/owh/snapshots/*.json` with `"kind": "web_search"` (0600; the prior global default and each edited model's prior settings, no key) |
+| Suno Style Writer | `config/suno/system-prompt.md` (instructions), `functions/owh_suno_audio.py` (audio filter) in the repo; snapshots with `"kind": "suno"` (0600; prior filter and model, no key) |
