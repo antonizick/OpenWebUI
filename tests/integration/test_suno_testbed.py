@@ -157,7 +157,7 @@ def test_suno_rehearsal(bed, tmp_path, monkeypatch, capsys):
             "file": f,
         }
 
-        def chat(model: str, messages: list[dict], files: list[dict] | None = None) -> dict:
+        def chat(model: str, messages: list[dict], files: list[dict] | None = None) -> dict:  # noqa: E501
             body = {"model": model, "messages": messages, "stream": False}
             if files is not None:
                 body["files"] = files
@@ -211,6 +211,25 @@ def test_suno_rehearsal(bed, tmp_path, monkeypatch, capsys):
         got2 = chat(suno.MODEL_ID, msgs)
         assert got2["audio"] == []
         evidence["suno_followup"] = got2
+
+        # --- the UI's follow-up shape (live, findings §10.7): user_message without a "files"
+        # key, while the request's files still list the chat's earlier MP3 -> no audio ---
+        api(
+            "POST",
+            "/api/chat/completions",
+            {
+                "model": suno.MODEL_ID,
+                "stream": False,
+                "messages": msgs,
+                "files": [item],
+                "user_message": {
+                    "id": str(uuid.uuid4()),
+                    "role": "user",
+                    "content": msgs[-1]["content"],
+                },
+            },
+        )
+        assert orr.chats[-1]["audio"] == [], orr.chats[-1]["audio"]
 
         # --- no attachment at all: the request carries no audio (the prompt says so) ---
         got3 = chat(suno.MODEL_ID, [{"role": "user", "content": "Style please."}])

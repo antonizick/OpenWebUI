@@ -280,3 +280,16 @@ def test_bare_file_entry_is_looked_up(make):
     out = run(f, body)
     assert out["messages"][-1]["content"][1]["input_audio"]["format"] == "mp3"
     assert out["files"] == [{"type": "file", "id": "t"}]
+
+
+def test_ui_follow_up_without_files_key_does_not_resend_chat_audio(make):
+    # Live 2026-12-02: the UI's follow-up user_message has no "files" key, while body["files"]
+    # still lists the MP3 attached earlier in the chat. The audio must not be sent again.
+    f = make({"old": ("song.mp3", b"o", "u1")})
+    body = {
+        "messages": [{"role": "user", "content": "give me a darker variation"}],
+        "files": [item("old", "song.mp3")],
+    }
+    out = run(f, body, {"user_message": {"id": "m2", "content": "give me a darker variation"}})
+    assert out["messages"][-1]["content"] == "give me a darker variation"
+    assert out["files"] == []
