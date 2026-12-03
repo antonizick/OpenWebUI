@@ -5,9 +5,13 @@ All notable changes are recorded here. Format: [Keep a Changelog](https://keepac
 ## [Unreleased]
 
 ### Added
+- 2026-12-02 21:38 CST: Phase 07b, **Suno Style Writer** (ADR-0029, ADR-0030): attach an MP3 and `google/gemini-4-carbon` listens to it and writes a Suno Style and Exclude styles phrase. New `owh-openrouter suno install|remove|status [--dry-run] [--exclude FILE]` installs the audio-passthrough Filter Function `functions/owh_suno_audio.py` (sends attached audio as `input_audio`, keeps the Whisper transcript out; active, not global) and the workspace model `owh-suno-style-writer` (prompt `config/suno/system-prompt.md`), both OWH-marked, with a `suno` snapshot, verification and undo. `google/gemini-4-carbon` on the allowlist; `owh-suno-*` on the web-search exclusion list. Live since 2026-12-02 21:10 CST (filter 1.0.1 since 21:33); DB backup `webui.db.20261202-2103.pre-suno.bak`. Testbed rehearsal `tests/integration/test_suno_testbed.py`; findings §10; spec amendment v6; threat model T15; user guide "Suno style prompts from an MP3".
 - 2026-12-02 14:52 CST: Phase 07a, web search on by default (ADR-0027, ADR-0028): `owh-openrouter web-search on|off|status [--dry-run] [--exclude FILE]` sets Open WebUI's global model default so every non-image model starts new chats with Web Search on, fixes models whose own setting blocks it, snapshots first (`kind: "web_search"`), verifies, and undoes with `off`; `remove` also undoes it. `config/web-search-exclude.txt` lists the image models (never edited). Applied live 2026-12-02 14:43 CST: 14 models on, 5 image models off, one setting changed. DB backup `webui.db.20261202-1427.pre-websearch.bak`. Testbed rehearsal `tests/integration/test_web_search_testbed.py`; findings §9 (Open WebUI 0.13.5); spec amendment v5; user guide "Web search by default".
 
 ### Changed
+- 2026-12-02 21:38 CST: `remove` now undoes the Suno model and filter first, then the web-search default, then the connection (it used to restore the connection before web search).
+- 2026-12-02 21:38 CST: `openai/gpt-5-image-mini` removed from the allowlist: OpenRouter no longer lists it, and `apply` refused the whole list (ADR-0031). 12 IDs.
+- 2026-12-02 21:38 CST: user guide: the claim that `OR.google/gemini-4-hydrogen` "takes audio" in chat is corrected; Open WebUI sends attached audio to no model, only a local transcript (findings §10.1).
 - 2026-12-02 14:52 CST: `scripts/owh-testbed.sh` runs the live container's image (now v0.13.5) unless `OWH_TESTBED_IMAGE` says otherwise; it still never pulls. The whole testbed suite passes on v0.13.5.
 - 2026-12-02 14:52 CST: `remove` restores the web-search default too; `remove --snapshot` refuses a web-search snapshot.
 - 2026-11-16 15:18 CST: free, private local image generation (ADR-0026): Open WebUI's Images set to ComfyUI with RealVisXL 5 Lightning, run on P11's installed ComfyUI and started on demand by user units on `127.0.0.1:8189` (stops after 10 idle minutes; shares P11's GPU lock); picker model `Local Image (RealVisXL)`; `scripts/local-images/owh-local-images.sh install|uninstall|status`, the units and workflow in `config/local-images/`; user guide "Make images locally".
@@ -16,6 +20,7 @@ All notable changes are recorded here. Format: [Keep a Changelog](https://keepac
 
 
 ### Fixed
+- 2026-12-02 21:38 CST: Suno filter 1.0.1: a follow-up message in the UI no longer re-sends the song attached earlier in the chat (the follow-up's `user_message` has no `files` key; 1.0.0 then fell back to the chat's file list). Found in the live test; the follow-up cost $0.11 instead of about $0.05.
 - 2026-11-16 17:24 CST: `Local Image (RealVisXL)` failed on its first real chat with "request (5976 tokens) exceeds the available context size (4096 tokens)": the model now sets `num_ctx` 8192, and the installer updates an existing model in place (ADR-0026).
 
 ## [1.0.0] - 2026-11-13 17:28 CST

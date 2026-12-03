@@ -157,7 +157,7 @@ def test_suno_rehearsal(bed, tmp_path, monkeypatch, capsys):
             "file": f,
         }
 
-        def chat(model: str, messages: list[dict], files: list[dict] | None = None) -> dict:  # noqa: E501
+        def chat(model: str, messages: list[dict], files: list[dict] | None = None) -> dict:
             body = {"model": model, "messages": messages, "stream": False}
             if files is not None:
                 body["files"] = files
