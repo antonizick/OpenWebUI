@@ -10,6 +10,8 @@ google/gemma-4-31b-it:free
 deepseek/deepseek-v4.1-flash-1017
 xiaomi/mimo-v2.6-pro
 z-ai/glm-5.3-flash
+# Audio input; Suno Style Writer, added 2026-12-02 (ADR-0029). Audio is billed per input token.
+google/gemini-4-carbon
 # Image-generation models, added 2026-11-14 (ADR-0024 follow-up, ADR-0025). Output is billed per image token, not per text token.
 google/gemini-3.1-flash-lite-image
 google/gemini-3.1-flash-image

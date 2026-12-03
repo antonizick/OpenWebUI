@@ -53,7 +53,11 @@ class Env:
         i = next(i for i, a in enumerate(args) if a in cli.COMMANDS)
         pre, cmd, rest = list(args[:i]), args[i], list(args[i + 1 :])
         extra = []
-        if login and cmd in ("apply", "status", "remove", "web-search") and "--email" not in rest:
+        if (
+            login
+            and cmd in ("apply", "status", "remove", "web-search", "suno")
+            and "--email" not in rest
+        ):
             extra = ["--email", ADMIN_EMAIL]
         if cmd in ("apply", "models") and "--allowlist" not in rest and "--search" not in rest:
             extra += ["--allowlist", str(self.allowlist)]

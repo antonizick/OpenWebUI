@@ -8,6 +8,10 @@ update needs every required field (422 otherwise); OpenRouter errors are
 Phase 07a adds the v0.13.5 models config (`/api/v1/configs/models`, which stores every field
 it is sent, null included), model rows (`/api/v1/models/model`, `/model/update` with a full
 ModelForm) and the global `default_metadata` merge in `/api/models` (findings §9).
+
+Phase 07b adds Functions (`/api/v1/functions/...`; a missing ID answers 401, toggles flip),
+model create/delete, and a chat-completions log of `input_audio` parts on the fake OpenRouter
+that keeps only their format and size, never the base64 data (findings §10).
 """
 
 from __future__ import annotations
@@ -87,7 +91,7 @@ class FakeServer:
                 self.end_headers()
                 self.wfile.write(data)
 
-            do_GET = do_POST = _handle
+            do_GET = do_POST = do_DELETE = _handle
 
         self._httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self._thread = threading.Thread(target=self._httpd.serve_forever, args=(0.05,), daemon=True)
@@ -128,6 +132,7 @@ class FakeOpenRouter(FakeServer):
         self.key_status = 200  # set to 402/429 to simulate those answers
         self.expires_at: str | None = "2099-01-01T00:00:00.000Z"
         self.chat_status = 200  # 402 simulates an exhausted key limit or account credit
+        self.chats: list[dict] = []  # summarize_chat() of every chat request
         self.models = [
             {
                 "id": "vendor/model-a",
@@ -175,6 +180,8 @@ class FakeOpenRouter(FakeServer):
         if path == "/api/v1/models" and method == "GET":
             return 200, {"data": self.models, "total_count": len(self.models)}
         if path == "/api/v1/chat/completions" and method == "POST":
+            self.chats.append(summarize_chat(body or {}))
+            req["body"] = json.dumps(self.chats[-1])  # never keep the base64 audio in the log
             if auth != f"Bearer {self.valid_key}":
                 return self._err(401, "User not found.")
             if self.chat_status != 200:
@@ -222,6 +229,9 @@ class FakeOpenWebUI(FakeServer):
             # Model rows: id -> {id, base_model_id, name, meta, params, is_active, user_id}.
             # A row with a base_model_id is a workspace model and shows up as its own entry.
             "rows": {},
+            # Functions: id -> FunctionModel fields; valves: id -> dict.
+            "functions": {},
+            "valves": {},
         }
 
     def _authed(self, req: dict) -> bool:
@@ -311,6 +321,80 @@ class FakeOpenWebUI(FakeServer):
             if "is_active" in body:
                 row["is_active"] = body["is_active"]
             return 200, copy.deepcopy(row)
+        if path == "/api/v1/models/create" and method == "POST":
+            if (body or {}).get("id") in self.state["rows"]:
+                return 401, {"detail": "Uh-oh! This id is already registered."}
+            self.add_row(
+                body["id"],
+                body.get("meta") or {},
+                body.get("base_model_id"),
+                name=body["name"],
+                params=body.get("params") or {},
+                is_active=body.get("is_active", True),
+            )
+            return 200, copy.deepcopy(self.state["rows"][body["id"]])
+        if path == "/api/v1/models/model/delete" and method == "POST":
+            if self.state["rows"].pop((body or {}).get("id"), None) is None:
+                return 401, {"detail": "We could not find what you're looking for :/"}
+            return 200, True
+        if url.path.startswith("/api/v1/functions/"):
+            return self._functions(method, url.path.removeprefix("/api/v1/functions/"), body)
+        return 404, {"detail": "Not Found"}
+
+    def _functions(self, method: str, rest: str, body) -> tuple[int, object]:
+        fns, not_found = self.state["functions"], (401, {"detail": "Not found"})
+        if rest == "" and method == "GET":
+            return 200, [{k: v for k, v in f.items() if k != "content"} for f in fns.values()]
+        if rest == "create" and method == "POST":
+            fid = str(body.get("id", ""))
+            if not fid.isidentifier():
+                return 400, {"detail": "Only alphanumeric characters and underscores"}
+            if fid.lower() in fns:
+                return 400, {"detail": "Uh-oh! This id is already registered."}
+            fns[fid.lower()] = {
+                "id": fid.lower(),
+                "user_id": "admin-id",
+                "name": body["name"],
+                "type": "filter" if "class Filter" in body["content"] else "pipe",
+                "content": body["content"],
+                "meta": {**body["meta"], "manifest": frontmatter(body["content"]), "toggle": False},
+                "is_active": False,
+                "is_global": False,
+                "updated_at": 1,
+                "created_at": 1,
+            }
+            return 200, {k: v for k, v in fns[fid.lower()].items() if k != "content"}
+        parts = rest.split("/")
+        if len(parts) < 2 or parts[0] != "id":
+            return 404, {"detail": "Not Found"}
+        fid, action = parts[1], "/".join(parts[2:])
+        fn = fns.get(fid)
+        if fn is None:
+            return not_found
+        if action == "" and method == "GET":
+            return 200, copy.deepcopy(fn)
+        if action == "update" and method == "POST":
+            fn.update(
+                name=body["name"],
+                content=body["content"],
+                meta={**body["meta"], "manifest": frontmatter(body["content"]), "toggle": False},
+            )
+            return 200, copy.deepcopy(fn)
+        if action == "toggle" and method == "POST":
+            fn["is_active"] = not fn["is_active"]
+            return 200, copy.deepcopy(fn)
+        if action == "toggle/global" and method == "POST":
+            fn["is_global"] = not fn["is_global"]
+            return 200, copy.deepcopy(fn)
+        if action == "valves" and method == "GET":
+            return 200, copy.deepcopy(self.state["valves"].get(fid))
+        if action == "valves/update" and method == "POST":
+            self.state["valves"][fid] = {k: v for k, v in (body or {}).items() if v is not None}
+            return 200, copy.deepcopy(self.state["valves"][fid])
+        if action == "delete" and method == "DELETE":
+            del fns[fid]
+            self.state["valves"].pop(fid, None)
+            return 200, True
         return 404, {"detail": "Not Found"}
 
     def add_row(self, mid: str, meta: dict, base_model_id: str | None = None, **kw) -> None:
@@ -359,3 +443,39 @@ class FakeOpenWebUI(FakeServer):
                             meta[k] = copy.deepcopy(v)
             out.append(m)
         return out
+
+
+def frontmatter(content: str) -> dict:
+    """The `key: value` lines of the leading docstring (Open WebUI's extract_frontmatter)."""
+    out = {}
+    lines = content.splitlines()
+    if not lines or lines[0].strip() != '"""':
+        return out
+    for line in lines[1:]:
+        if line.strip() == '"""':
+            break
+        k, sep, v = line.partition(":")
+        if sep and k.strip().replace("_", "").isalpha():
+            out[k.strip()] = v.strip()
+    return out
+
+
+def summarize_chat(body: dict) -> dict:
+    """A chat request with each input_audio part's data replaced by its length."""
+    msgs = []
+    audio = []
+    for m in body.get("messages") or []:
+        content = m.get("content")
+        if isinstance(content, list):
+            parts = []
+            for part in content:
+                if isinstance(part, dict) and part.get("type") == "input_audio":
+                    ia = part.get("input_audio") or {}
+                    info = {"format": ia.get("format"), "b64_len": len(ia.get("data") or "")}
+                    audio.append({"role": m.get("role"), **info})
+                    parts.append({"type": "input_audio", "input_audio": info})
+                else:
+                    parts.append(part)
+            content = parts
+        msgs.append({"role": m.get("role"), "content": content})
+    return {"model": body.get("model"), "messages": msgs, "audio": audio}

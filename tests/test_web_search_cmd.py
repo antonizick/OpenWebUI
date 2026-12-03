@@ -156,7 +156,8 @@ def test_remove_after_apply_and_web_search(ws_env):
     assert starts(ws_env)["OR.vendor/model-a"] is True
     assert ws_env.run("remove") == 0, ws_env.err
     out = ws_env.out
-    assert out.index("restoring the connection") < out.index("restoring the web-search")
+    # Phase 07b order: Suno first, then web search, then the connection (ADR-0029).
+    assert out.index("restoring the web-search") < out.index("restoring the connection")
     assert ui.state == before
 
 
