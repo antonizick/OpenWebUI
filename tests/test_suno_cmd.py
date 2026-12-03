@@ -43,7 +43,7 @@ def test_install_noop_status(sn_env):
     fn = ui.state["functions"][suno.FUNCTION_ID]
     assert fn["type"] == "filter" and fn["is_active"] and not fn["is_global"]
     assert fn["content"] == cli.SUNO_FUNCTION.read_text()
-    assert fn["meta"]["manifest"]["version"] == "1.0.0"
+    assert fn["meta"]["manifest"]["version"] == "1.0.1"
     assert suno.is_managed(fn)
     assert ui.state["valves"][suno.FUNCTION_ID] == suno.VALVES
 
@@ -68,7 +68,7 @@ def test_install_noop_status(sn_env):
     assert sn(sn_env, "status") == 0
     out = sn_env.out
     assert "installed as the repo defines it" in out
-    assert "version 1.0.0, active, not global, OWH-managed, matches the repo" in out
+    assert "version 1.0.1, active, not global, OWH-managed, matches the repo" in out
     assert "filter attached, web search excluded" in out
     assert "suno snapshots: 1" in out
 
@@ -120,12 +120,12 @@ def test_update_when_the_prompt_or_filter_changes(sn_env, tmp_path, monkeypatch)
     assert sn_env.ui.state["rows"][suno.MODEL_ID]["params"]["system"] == "A different prompt."
 
     fn_src = tmp_path / "owh_suno_audio.py"
-    fn_src.write_text(cli.SUNO_FUNCTION.read_text().replace("version: 1.0.0", "version: 1.0.1"))
+    fn_src.write_text(cli.SUNO_FUNCTION.read_text().replace("version: 1.0.1", "version: 1.0.2"))
     monkeypatch.setattr(cli, "SUNO_FUNCTION", fn_src)
     assert sn(sn_env, "install") == 0, sn_env.err
     assert "function owh_suno_audio update: content" in sn_env.out
     fn = sn_env.ui.state["functions"][suno.FUNCTION_ID]
-    assert fn["meta"]["manifest"]["version"] == "1.0.1"
+    assert fn["meta"]["manifest"]["version"] == "1.0.2"
     assert sn(sn_env, "install") == 0 and "nothing written" in sn_env.out
 
 

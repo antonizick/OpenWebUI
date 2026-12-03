@@ -1,7 +1,7 @@
 """
 title: OWH Suno audio passthrough
 author: OWH
-version: 1.0.0
+version: 1.0.1
 license: MIT
 description: Sends audio attached to this message to the model as input_audio parts instead of the local Whisper transcript. Attached only to the Suno Style Writer model (OWH ADR-0029).
 """
@@ -147,8 +147,11 @@ class Filter:
     ) -> dict:
         metadata = __metadata__ if isinstance(__metadata__, dict) else {}
         user_message = metadata.get("user_message")
-        if isinstance(user_message, dict) and "files" in user_message:
-            current = user_message.get("files") or []  # the UI: files of this message only
+        if isinstance(user_message, dict):
+            # The UI: only the files of the message being sent. A follow-up without an
+            # attachment has no "files" key at all, while body["files"] still lists every
+            # file of the chat (measured live, findings §10.7), so never fall back to it.
+            current = user_message.get("files") or []
         else:
             current = body.get("files") or []  # API callers: the request's files
         parts = []
