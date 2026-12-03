@@ -7,3 +7,5 @@
 OR.*-image
 OR.*-image-*
 local-image-*
+# The Suno Style Writer (ADR-0029) analyses attached audio; web search stays off for it.
+owh-suno-*

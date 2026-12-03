@@ -42,3 +42,7 @@ target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.lint.per-file-ignores]
+# Open WebUI reads the frontmatter docstring line by line; `description:` must stay on one line.
+"functions/*.py" = ["E501"]

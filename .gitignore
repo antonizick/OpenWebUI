@@ -28,3 +28,11 @@ scratch/
 .vscode/
 *.swp
 .DS_Store
+
+# Audio files (Phase 07b: never commit music or test tones)
+*.mp3
+*.wav
+*.flac
+*.m4a
+*.ogg
+*.aac

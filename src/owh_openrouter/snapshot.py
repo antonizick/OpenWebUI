@@ -8,6 +8,9 @@ rehearsal's snapshot is never used to "restore" the live instance.
 `web-search on` writes snapshots of `kind` "web_search" (Phase 07a): the prior global
 `DEFAULT_MODEL_METADATA` and the prior `meta` of every model it edits. Older snapshots have no
 `kind` and are `apply` snapshots.
+
+`suno install` writes snapshots of `kind` "suno" (Phase 07b): the prior Suno function (with its
+code and valves) and the prior Suno model, or null where they did not exist.
 """
 
 from __future__ import annotations
@@ -22,6 +25,7 @@ from .paths import check_private, ensure_private_dir
 VERSION = 1
 APPLY = "apply"
 WEB_SEARCH = "web_search"
+SUNO = "suno"
 
 
 def directory(state_dir: Path) -> Path:
@@ -85,4 +89,8 @@ def load(path: Path) -> dict:
         isinstance(before, dict) and "default_metadata" in before and "models" in before
     ):
         raise ValueError(f"{path} is not a complete web-search snapshot")
+    if kind_of(data) == SUNO and not (
+        isinstance(before, dict) and "function" in before and "model" in before
+    ):
+        raise ValueError(f"{path} is not a complete suno snapshot")
     return data

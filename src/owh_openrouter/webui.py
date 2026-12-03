@@ -1,11 +1,12 @@
-"""Open WebUI admin API client (endpoints in docs/OWH_FINDINGS.md §2, §4 and §9).
+"""Open WebUI admin API client (endpoints in docs/OWH_FINDINGS.md §2, §4, §9 and §10).
 
-Built on 0.13.3; the models-config and per-model calls were verified on 0.13.5 (Phase 07a).
+Built on 0.13.3; the models-config and per-model calls were verified on 0.13.5 (Phase 07a),
+the Functions and model create/delete calls on 0.13.5 (Phase 07b).
 """
 
 from __future__ import annotations
 
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 from . import net
 from .secrets import register
@@ -111,6 +112,63 @@ class WebUI:
         form["params"] = form["params"] or {}
         body = self._call("POST", "/api/v1/models/model/update", form)
         return dict(body) if isinstance(body, dict) else {}
+
+    def create_model(self, form: dict) -> dict:
+        body = self._call("POST", "/api/v1/models/create", form)
+        return dict(body) if isinstance(body, dict) else {}
+
+    def update_model_form(self, form: dict) -> dict:
+        """Write a whole ModelForm (`id`, `base_model_id`, `name`, `meta`, `params`, ...)."""
+        body = self._call("POST", "/api/v1/models/model/update", form)
+        return dict(body) if isinstance(body, dict) else {}
+
+    def delete_model(self, model_id: str) -> bool:
+        return bool(self._call("POST", "/api/v1/models/model/delete", {"id": model_id}))
+
+    # --- Functions (findings §10; admin only). A missing ID answers 401 "not found", so
+    # existence is checked through the list. ---
+
+    def list_functions(self) -> list[dict]:
+        body = self._call("GET", "/api/v1/functions/")
+        return [f for f in body or [] if isinstance(f, dict)] if isinstance(body, list) else []
+
+    def get_function(self, function_id: str) -> dict | None:
+        """The whole function (content included), or None if there is no such ID."""
+        if not any(f.get("id") == function_id for f in self.list_functions()):
+            return None
+        body = self._call("GET", f"/api/v1/functions/id/{quote(function_id)}")
+        return dict(body) if isinstance(body, dict) else None
+
+    def create_function(self, form: dict) -> dict:
+        body = self._call("POST", "/api/v1/functions/create", form)
+        return dict(body) if isinstance(body, dict) else {}
+
+    def update_function(self, function_id: str, form: dict) -> dict:
+        body = self._call("POST", f"/api/v1/functions/id/{quote(function_id)}/update", form)
+        return dict(body) if isinstance(body, dict) else {}
+
+    def toggle_function(self, function_id: str) -> dict:
+        """Flip `is_active` (Open WebUI has no "set")."""
+        body = self._call("POST", f"/api/v1/functions/id/{quote(function_id)}/toggle")
+        return dict(body) if isinstance(body, dict) else {}
+
+    def toggle_function_global(self, function_id: str) -> dict:
+        """Flip `is_global`."""
+        body = self._call("POST", f"/api/v1/functions/id/{quote(function_id)}/toggle/global")
+        return dict(body) if isinstance(body, dict) else {}
+
+    def get_function_valves(self, function_id: str) -> dict:
+        body = self._call("GET", f"/api/v1/functions/id/{quote(function_id)}/valves")
+        return dict(body) if isinstance(body, dict) else {}
+
+    def update_function_valves(self, function_id: str, valves: dict) -> dict:
+        body = self._call(
+            "POST", f"/api/v1/functions/id/{quote(function_id)}/valves/update", valves
+        )
+        return dict(body) if isinstance(body, dict) else {}
+
+    def delete_function(self, function_id: str) -> bool:
+        return bool(self._call("DELETE", f"/api/v1/functions/id/{quote(function_id)}/delete"))
 
     def list_models(self) -> list[dict]:
         body = self._call("GET", "/api/models")
