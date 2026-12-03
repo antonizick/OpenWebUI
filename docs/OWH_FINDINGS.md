@@ -338,6 +338,38 @@ The control shows that, with default capabilities, Open WebUI RAG-injects the ea
 
 Sonnet's draft turn produced 14,765 completion tokens for about 5,000 characters of reply, so most of its tokens were hidden reasoning. The reviewer's read: Sonnet kept the brief's singer and had the stronger device payoff. DeepSeek wrote a tighter hook but switched the narrator to a different character. **Nick picked DeepSeek** (the ADR-0033 default when both pass). Change made after the test: the prompt now keeps brief item 1's singer as the narrator through pitches, merges and rewrites.
 
+### 11.4 Live (Nick, install 2026-12-03 06:20 CST, session 06:31–07:43 CST)
+`suno install` at 06:20 CST (Nick in a terminal window, from the phase worktree; snapshot `~/.local/state/owh/snapshots/20261203T122052.671489Z.json`): Style Writer updated (prompt with Vocal phrasing), Lyric Writer created; the re-run was a no-op. Read back from the live DB (`mode=ro`): `owh-suno-lyric-writer` based on `OR.deepseek/deepseek-v4.1-flash-1017`, no filter, every capability off; `owh-suno-style-writer` unchanged apart from the prompt. The container was not restarted.
+
+Nick's session (one chat, 18 messages; usage from `chat_message.usage`, OpenRouter's `cost`):
+
+| Turn | Model | Prompt (audio) tokens | Completion | Cost |
+|---|---|---|---|---|
+| Analysis of his MP3 | Style Writer (Carbon) | 9,064 (7,815) | 5,295 | $0.1422 |
+| Pick-up, brief and (unasked) first lyric | Lyric Writer | 3,083 (0) | 6,178 | $0.0033 |
+| Brief received and pitches | Lyric Writer | 4,859 (0) | 2,479 | $0.0018 |
+| First full lyric | Lyric Writer | 5,600 (0) | 6,770 | $0.0039 |
+| Rewrite rounds 1–4 | Lyric Writer | 6,970–12,853 (0) | 3,348–4,610 | $0.0016–$0.0028 each |
+| The pack | Lyric Writer | 14,342 (0) | 9,687 | $0.0041 |
+
+**Every Lyric Writer turn had 0 audio tokens.** Its eight turns cost **$0.0226** in all (about 0.3¢ per turn, rising slowly with the history); the Style Writer analysis before it cost more than six times that. The pack (copied to the session scratchpad, never into the repo) passes the pack linter: Lyrics 2,754 characters (stated 2,760), Style 524 (stated 527), Exclude styles 228 (stated 228), all tags on the allowed list. Nick's verdict: "The work the system provided was pretty excellent." **Finding:** the first reply ran Stage 0 → 1 → 3 in one go, and the second ran from the received brief into pitches, both before Nick had agreed (§11.5).
+
+### 11.5 The walk-through fix (ADR-0034, 2026-12-03 10:03 CST)
+The prompt now opens with "How the session moves": one stage per reply, forward only on explicit approval, a status line first, a "Next:" gate line last, step back to any stage, and versioned briefs and drafts. Checked on the real base model with the same invented style and an 8-turn scripted session. Each reply was checked by `lint_gate()` against the stage it should be in:
+
+| User says | Expected | Got |
+|---|---|---|
+| "let's write the lyric" | pick-up and blank brief only | ✓ |
+| rough answers to items 1, 2, 6 | brief v1 with assumptions, no pitches | ✓ |
+| a correction to item 1 | brief v2, no pitches | ✓ |
+| "go" | pitches | ✓ |
+| "Pitch 2." | restated pick, no lyric | ✓ |
+| "go" | the lyric (draft passes `lint_draft`) | ✓ |
+| "Back to the brief: make it clean, new hook" | brief v3; pitches and lyric marked ↺ | ✓ |
+| "go" | fresh pitches | ✓ |
+
+Cost $0.0094. A first run had one miss: the pick turn's last line was a question, not a "Next:" line. The prompt now requires every gate line to start with "Next:".
+
 ## Summary of spec impact
 | Spec item | Finding | Action |
 |---|---|---|
