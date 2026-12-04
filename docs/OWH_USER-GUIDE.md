@@ -153,12 +153,14 @@ Run them in a terminal window (hidden password prompt). `on` also fixes a non-im
 The DB backup taken before the live change is `~/.local/share/open-webui-backups/webui.db.20261202-1427.pre-websearch.bak` (0600; same backup command as in "What was run on the live instance" below).
 
 ## Suno style prompts from an MP3
+> **New to this?** [`OWH_SUNO-SONGWRITING-MANUAL.md`](OWH_SUNO-SONGWRITING-MANUAL.md) is a plain-language, step-by-step manual for the whole song workflow (Style Writer → Lyric Writer → Suno), written for someone non-technical. This section and the next are the technical reference.
+
 Since Phase 07b (ADR-0029, ADR-0030), the picker has **Suno Style Writer**. Attach one or more songs and it writes the two things Suno's Custom mode asks for: a **Style** phrase and an **Exclude styles** phrase. Google's Gemini 4 Carbon listens to the actual audio (instruments, tempo, vocals, production), not a transcript.
 
 **How to use it**
 1. New chat, pick **Suno Style Writer**.
 2. Attach an MP3 (paperclip or drag and drop; WAV, FLAC, M4A, OGG and AAC work too), type a short note if you like ("upbeat, for a summer single"), and send. Several files give one blended style.
-3. You get a short **Analysis**, then two code blocks, **Style** and **Exclude styles**, and their character counts. Copy each block into the matching Suno field (Custom mode; Exclude styles is under Advanced Options).
+3. You get a short **Analysis** (since Phase 07c it includes a **Vocal phrasing** line: syllables per bar, rhyme pattern, call-and-response, hook placement, which the Lyric Writer uses), then two code blocks, **Style** and **Exclude styles**, and their character counts. Copy each block into the matching Suno field (Custom mode; Exclude styles is under Advanced Options).
 4. Follow up in the same chat to adjust: "darker", "less polished", "give me 3 variations". Follow-ups are text only and cheap: the audio is sent only with the message it was attached to. To have it listen again, attach the file again.
 
 **What it costs:** audio is billed as input tokens at $4.00 per M, plus the written answer at $20.00 per M. Measured on a 3:36 song (2026-12-02): about **6¢ per analysis** (the audio itself is only about 0.6¢ per minute; most of the cost is Carbon's hidden reasoning), **5–10¢ per follow-up** and about 0.5¢ for a message without audio. Upload takes about 20 s (local Whisper) and an answer about 1–1½ minutes.
@@ -179,12 +181,49 @@ Since Phase 07b (ADR-0029, ADR-0030), the picker has **Suno Style Writer**. Atta
 **Tune it:** the instructions are in `config/suno/system-prompt.md` and the filter in `functions/owh_suno_audio.py` (main checkout). After editing either, run `owh-openrouter suno install` in a terminal window: it updates the model and filter in place (snapshot first) and a re-run changes nothing. Edits made in Open WebUI's admin screens are overwritten by the next `install`.
 
 ```
-owh-openrouter suno status               # filter and model present, active, not global, match the repo
+owh-openrouter suno status               # filter and both models present, active, not global, match the repo
 owh-openrouter suno install --dry-run    # what would change
-owh-openrouter suno install              # snapshot, write, verify; needs OR.google/gemini-4-carbon (run apply first)
-owh-openrouter suno remove               # delete the model and filter (only what OWH made)
+owh-openrouter suno install              # snapshot, write, verify; needs Carbon and DeepSeek in the model list (run apply first)
+owh-openrouter suno remove               # delete both models and the filter (only what OWH made)
 ```
 **Undo:** `owh-openrouter suno remove` (or the full `remove`, which does it first). The live DB backup taken before the change is `~/.local/share/open-webui-backups/webui.db.20261202-2103.pre-suno.bak` (0600; same backup command as in "What was run on the live instance" below).
+
+## Suno lyrics in the same chat
+Since Phase 07c (ADR-0032, ADR-0033), the picker also has **Suno Lyric Writer**. Once Style Writer has given you a style, switch the **same chat** to Lyric Writer. It reads the Analysis, Style and Exclude styles from the chat and writes **original** lyrics with you, with Suno section tags, ending in a copy-ready song pack. It runs on DeepSeek v4.1 flash (`OR.deepseek/deepseek-v4.1-flash-1017`).
+
+**How it walks you through (ADR-0034).** One stage per reply, and it waits for you. Every reply starts with a status line such as `Brief ✅ v2 → Pitches ▶ → Lyric · → Rewrites · → Pack ·` (✅ locked, ▶ now, ↺ to redo) and ends with a bold **Next:** line saying what it needs. It moves on only when you approve: **"go"**, "yes", "next", or "pitch 2, go". Answers, corrections and a pitch pick on their own keep it in the same stage, showing the new version and asking again. You can go back at any time: **"back to the brief"**, "back to the pitches", "new pitches", "use draft v2", "start over". It says what stays and what gets redone, and walks forward again from there.
+
+**How to use it**
+1. Run Suno Style Writer on your MP3 as above.
+2. In the same chat, switch the model picker at the top to **Suno Lyric Writer** and send something like "let's write the lyric".
+3. **Stage 0:** it says in one line what it is working from (genre, BPM, vocals, structure, phrasing) and shows the blank **brief** as one code block. **Stage 1:** copy it into your own file (`song-01-brief.md`), answer what you like ("just 1, 2 and 4" is fine) and paste your answers back. It shows brief v1 with what it assumed for the gaps; correct it, or say **"go"**.
+4. **Stage 2:** three pitches. Pick one, merge two ("pitch 2 with the hook from 3") or redirect. It restates your pick; say **"go"** to have it write the lyric.
+5. **Stage 3:** the full lyric in one block with its syllable targets, a **self-score** (3–5 criteria, 0–100), the weakest lines with reasons, and "These scores are my own judgment, not measurements."
+6. **Stage 4:** ask for rewrites ("fix the flagged lines", "darker second verse", "new hook"). Each round shows `before → after` with reasons and the full updated lyric. Say **"back to the brief"**, **"new pitches"** or **"start over"** to go back a stage.
+7. **Stage 5:** say **"the pack"**. You get **Lyrics** (for Suno's lyrics field), **Style** and **Exclude styles** (Style Writer's, unchanged unless the lyric needed a change, which it states), a counts line and a short Suno checklist. In Suno: Create → Custom; paste each block into its field; generate two or three takes and **pick by ear**.
+
+Without a style in the chat, it asks you to paste one or run Style Writer first; it does not invent one. If you ask to write the lyric first, it says so and writes the Style from the brief in the pack.
+
+**What it costs:** about 0.3¢ per turn. Your first real session (pick-up, brief, pitches, lyric, four rewrite rounds, pack: eight turns) cost **$0.0226**, and every turn had 0 audio tokens (findings §11.4); with six more rewrite turns the chat's Lyric Writer total was $0.0373 (§11.6). The Style Writer analysis before it is the expensive part (6–14¢).
+
+**What leaves the laptop:** only the chat's text (your messages and the earlier answers, including Style Writer's Analysis) goes to OpenRouter and DeepSeek, under the account default (ADR-0019). **No audio and no transcript:** Lyric Writer has no filter and every capability off, so the earlier MP3 is never re-sent and its local Whisper transcript is never added (shown on the testbed, findings §11.1). It has no web search and accepts no attachments; paste any facts you want into the brief.
+
+**Rules it follows:** original lyrics only, never the reference track's or any existing song's words; no artist, band, song, album or label names in the Lyrics, Style or Exclude styles blocks (reference tracks in your brief are for your ears only); only common Suno section tags (`[Intro]`, `[Verse 1]`, `[Pre-Chorus]`, `[Chorus]`, `[Bridge]`, `[Outro]`, …), short cues such as `[Spoken]` or `[Guitar Solo]` on their own line, backing vocals in parentheses.
+
+**Limits:** Suno publishes no official limits or tag list. Lyric Writer keeps the lyrics under 3,000 characters (aiming for 1,200–2,500 for 2:30–3:30), and Style and Exclude styles under 1,000. These are conservative, unofficial defaults (third-party guides report 5,000 for lyrics in v5/v5.5; findings §11.2), so check Suno's counter. The self-scores are the model's opinion, not syllable counts.
+
+**Troubleshooting**
+| Symptom | Fix |
+|---|---|
+| "I don't see a Suno style yet" | Run Style Writer in this chat first, or paste a Style block. |
+| It asks you to repeat the style | The chat's Style Writer answer is missing or was edited away; paste the Style block. |
+| Lyric Writer is missing from the picker | `owh-openrouter suno status` in a terminal window; then `owh-openrouter apply` (if `OR.deepseek/deepseek-v4.1-flash-1017` is missing) and `owh-openrouter suno install`. |
+| It runs ahead without asking | Say "back to <stage>"; it reopens that stage. The walk-through is a prompt rule, not enforced by code (ADR-0034). |
+| A count looks wrong | Ask it to recount, or trust Suno's counter. To check a reply yourself, save it to a file outside the repo and run `uv run python -m tests.helpers.suno_pack reply.md --stage pack --ban "Artist Name"` in the repo. |
+
+**Tune it:** the instructions are in `config/suno/lyric-writer-prompt.md`, and the base model is `LYRIC_UPSTREAM` in `src/owh_openrouter/suno.py` (ADR-0033). After an edit, run `owh-openrouter suno install` in a terminal window. A new base model must be on the allowlist and applied first.
+
+**Undo:** `owh-openrouter suno remove` takes out both Suno models and the filter (or the full `remove`). The live DB backup taken before this change is `~/.local/share/open-webui-backups/webui.db.20261202-2325.pre-lyrics.bak` (0600).
 
 ## Add or remove a model
 1. Edit `config/openrouter-models.txt` in the main checkout (one OpenRouter ID per line, `#` comments allowed). Find IDs and prices with `owh-openrouter models --search TEXT`.
@@ -303,7 +342,7 @@ Do this before `expires_at` (the live key expires 2027-11-13; `status` warns fro
 
 ## Full undo
 Do as much as you want, in this order:
-1. `owh-openrouter remove`: deletes the Suno Style Writer model and its filter (as `suno remove` does), restores the web-search default (as `web-search off` does), then the connection slot, the OpenAI on/off switch and the cloud task model (surgical, ADR-0015). To undo only one part, run `owh-openrouter suno remove` or `owh-openrouter web-search off`.
+1. `owh-openrouter remove`: deletes the Suno Style Writer and Suno Lyric Writer models and the filter (as `suno remove` does), restores the web-search default (as `web-search off` does), then the connection slot, the OpenAI on/off switch and the cloud task model (surgical, ADR-0015). To undo only one part, run `owh-openrouter suno remove` or `owh-openrouter web-search off`.
 2. `owh-openrouter remove --delete-key`: also deletes `~/.config/owh/openrouter.key`. Then revoke the key on openrouter.ai.
 3. `make uninstall` (from the main checkout): removes `~/.local/bin/owh-openrouter`.
 4. Last resort: restore the pre-OWH database backup (see "Full restore" below). This discards chats made since 2026-11-13 12:58 CST.
@@ -337,4 +376,6 @@ Global options go **before** the command: `owh-openrouter --webui-url http://127
 | Allowlist | `config/openrouter-models.txt` in the repo |
 | Web-search image exclusions | `config/web-search-exclude.txt` in the repo |
 | Web-search snapshots | `~/.local/state/owh/snapshots/*.json` with `"kind": "web_search"` (0600; the prior global default and each edited model's prior settings, no key) |
-| Suno Style Writer | `config/suno/system-prompt.md` (instructions), `functions/owh_suno_audio.py` (audio filter) in the repo; snapshots with `"kind": "suno"` (0600; prior filter and model, no key) |
+| Suno Style Writer | `config/suno/system-prompt.md` (instructions), `functions/owh_suno_audio.py` (audio filter) in the repo; snapshots with `"kind": "suno"` (0600; prior filter and models, no key) |
+| Songwriting manual (non-technical) | `docs/OWH_SUNO-SONGWRITING-MANUAL.md` |
+| Suno Lyric Writer | `config/suno/lyric-writer-prompt.md` (instructions) and `LYRIC_UPSTREAM` in `src/owh_openrouter/suno.py` (base model); pack linter `tests/helpers/suno_pack.py` |
