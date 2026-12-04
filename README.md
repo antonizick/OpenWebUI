@@ -22,7 +22,7 @@ Global options go before the command (`--webui-url`, `--openrouter-url`, `--stat
 
 **Exit codes:** 0 ok, 1 validation, 2 usage, 3 refused, 4 failed (nothing changed), 5 failed after a partial change (run `remove`).
 
-Full walkthrough: [`docs/OWH_USER-GUIDE.md`](docs/OWH_USER-GUIDE.md).
+Full walkthrough: [`docs/OWH_USER-GUIDE.md`](docs/OWH_USER-GUIDE.md). Making songs with the Suno helpers, for non-technical users: [`docs/OWH_SUNO-SONGWRITING-MANUAL.md`](docs/OWH_SUNO-SONGWRITING-MANUAL.md).
 
 ## Development
 ```
@@ -45,8 +45,9 @@ MIT, see [`LICENSE`](LICENSE). Open WebUI and OpenRouter are separate products w
 - [Specification](docs/OWH_SPECIFICATION.md): canonical spec (the Amendments override earlier sections)
 - [Decisions](docs/OWH_DECISIONS.md): ADR log
 - [Architecture](docs/OWH_ARCHITECTURE.md): current and target layout, real endpoints
-- [Findings](docs/OWH_FINDINGS.md): verified Open WebUI 0.13.3 and OpenRouter behaviour (Phase 03), hardening measurements (Phase 06), v0.13.5 and web search by default (Phase 07a)
+- [Findings](docs/OWH_FINDINGS.md): verified Open WebUI 0.13.3 and OpenRouter behaviour (Phase 03), hardening measurements (Phase 06), v0.13.5 and web search by default (Phase 07a), Suno audio (07b) and the Suno Lyric Writer (07c)
 - [Threat model](docs/OWH_THREAT-MODEL.md): assets, key stores, threats, port 8080 decision (Phase 06)
 - [User guide](docs/OWH_USER-GUIDE.md): install, set-key, choose models, apply, status, remove (daily use, add or remove a model, rotation, troubleshooting, full undo)
+- [Songwriting manual](docs/OWH_SUNO-SONGWRITING-MANUAL.md): plain-language, step-by-step guide to making a song with Suno Style Writer, Suno Lyric Writer and Suno (Phase 07c)
 - [Final report](docs/OWH_FINAL-REPORT.md): what was built, evidence per Definition-of-done item, spend, residual risks, timeline
 - [Security policy](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
