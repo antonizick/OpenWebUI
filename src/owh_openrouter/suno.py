@@ -1,13 +1,16 @@
-"""Pure functions for `owh-openrouter suno` (Phase 07b, ADR-0029, findings §10).
+"""Pure functions for `owh-openrouter suno` (Phase 07b ADR-0029, Phase 07c ADR-0032).
 
-`install` puts two objects into Open WebUI through its admin API:
+`install` puts three objects into Open WebUI through its admin API:
 
 - the Filter Function `owh_suno_audio` (`functions/owh_suno_audio.py`), active, never global;
 - the Workspace model `owh-suno-style-writer` ("Suno Style Writer"), based on
   `OR.google/gemini-4-carbon`, with the system prompt from `config/suno/system-prompt.md` and
-  the filter attached through `meta.filterIds`.
+  the filter attached through `meta.filterIds`;
+- the Workspace model `owh-suno-lyric-writer` ("Suno Lyric Writer", Phase 07c), based on
+  `LYRIC_BASE`, with the system prompt from `config/suno/lyric-writer-prompt.md`, no filter
+  and every capability off, so no audio, Whisper transcript or file tool ever reaches it.
 
-Both carry `meta.owh = {"managed": true, "sha256": ...}`. OWH only ever updates or deletes an
+All carry `meta.owh = {"managed": true, "sha256": ...}`. OWH only ever updates or deletes an
 object with that marker; a same-ID object without it is refused.
 """
 
@@ -22,6 +25,9 @@ from .plan import PREFIX
 
 CARBON = "google/gemini-4-carbon"
 BASE_MODEL = f"{PREFIX}.{CARBON}"
+# The Lyric Writer's base model, chosen by the Phase 07c side-by-side (ADR-0033).
+LYRIC_UPSTREAM = "deepseek/deepseek-v4.1-flash-1017"
+LYRIC_BASE = f"{PREFIX}.{LYRIC_UPSTREAM}"
 FUNCTION_ID = "owh_suno_audio"
 FUNCTION_NAME = "OWH Suno audio passthrough"
 FUNCTION_DESCRIPTION = (
@@ -33,9 +39,15 @@ MODEL_NAME = "Suno Style Writer"
 MODEL_DESCRIPTION = (
     "Attach an MP3: Gemini 4 Carbon listens and writes a Suno Style and Exclude styles phrase."
 )
+LYRIC_ID = "owh-suno-lyric-writer"
+LYRIC_NAME = "Suno Lyric Writer"
+LYRIC_DESCRIPTION = (
+    "After Suno Style Writer, switch to this in the same chat: brief, pitches, a scored "
+    "original lyric with Suno tags, rewrites and a song pack."
+)
 VALVES = {"max_mb": 20.0, "formats": "mp3,wav,flac,m4a,ogg,aac"}
 MARK = "owh"
-# What the Suno model must and must not do (findings §10.3):
+# What the Style Writer must and must not do (findings §10.3):
 #   file_upload on; web search, image generation and code interpreter off (ADR-0027/0029);
 #   builtin_tools off, so Open WebUI adds no <attached_files> tags or file-reading tools that
 #   would lead the model to the Whisper transcript or the file name;
@@ -48,6 +60,48 @@ CAPABILITIES = {
     "image_generation": False,
     "code_interpreter": False,
 }
+# The Lyric Writer has everything off (ADR-0032, findings §10.2/§11.1): file_context off so the
+# chat's earlier MP3 is never RAG-injected as its Whisper transcript, builtin_tools off so there
+# are no <attached_files> tags or file tools, and web search off entirely.
+LYRIC_CAPABILITIES = dict.fromkeys(CAPABILITIES, False)
+
+
+@dataclass(frozen=True)
+class ModelSpec:
+    """One OWH-managed Suno workspace model."""
+
+    id: str
+    name: str
+    description: str
+    base: str
+    upstream: str  # the OpenRouter ID that must be on the allowlist
+    capabilities: dict
+    filter_ids: tuple[str, ...]
+    before_key: str  # its key in a suno snapshot's `before`
+
+
+STYLE = ModelSpec(
+    MODEL_ID,
+    MODEL_NAME,
+    MODEL_DESCRIPTION,
+    BASE_MODEL,
+    CARBON,
+    CAPABILITIES,
+    (FUNCTION_ID,),
+    "model",
+)
+LYRIC = ModelSpec(
+    LYRIC_ID,
+    LYRIC_NAME,
+    LYRIC_DESCRIPTION,
+    LYRIC_BASE,
+    LYRIC_UPSTREAM,
+    LYRIC_CAPABILITIES,
+    (),
+    "lyric_model",
+)
+SPECS = (STYLE, LYRIC)
+SPEC_BY_ID = {sp.id: sp for sp in SPECS}
 
 
 class Foreign(Exception):
@@ -78,23 +132,23 @@ def function_form(content: str) -> dict:
     }
 
 
-def model_form(system_prompt: str) -> dict:
+def model_form(spec: ModelSpec, system_prompt: str) -> dict:
     meta = {
-        "description": MODEL_DESCRIPTION,
-        "capabilities": dict(CAPABILITIES),
+        "description": spec.description,
+        "capabilities": dict(spec.capabilities),
         "defaultFeatureIds": [],
-        "filterIds": [FUNCTION_ID],
+        "filterIds": list(spec.filter_ids),
     }
     params = {"system": system_prompt}
     form = {
-        "id": MODEL_ID,
-        "base_model_id": BASE_MODEL,
-        "name": MODEL_NAME,
+        "id": spec.id,
+        "base_model_id": spec.base,
+        "name": spec.name,
         "meta": meta,
         "params": params,
         "is_active": True,
     }
-    meta[MARK] = {"managed": True, "sha256": digest(BASE_MODEL, MODEL_NAME, meta, params)}
+    meta[MARK] = {"managed": True, "sha256": digest(spec.base, spec.name, meta, params)}
     return form
 
 
@@ -138,11 +192,14 @@ def valves_differ(valves: dict | None) -> bool:
 
 @dataclass
 class SunoPlan:
-    """Ordered steps; each is (object, action, detail). Empty means nothing to do."""
+    """Ordered steps; each is (object, action, detail). Empty means nothing to do.
+
+    The object is `function <id>` or `model <id>`; `model_forms` holds one form per model.
+    """
 
     steps: list[tuple[str, str, str]] = field(default_factory=list)
     function_form: dict | None = None
-    model_form: dict | None = None
+    model_forms: dict[str, dict] = field(default_factory=dict)
     valves: dict | None = None
     notes: list[str] = field(default_factory=list)
 
@@ -157,17 +214,32 @@ class SunoPlan:
         ]
 
 
+Models = dict[str, "dict | None"]
+
+
 def plan_install(
-    fn: dict | None, valves: dict | None, model: dict | None, content: str, prompt: str
+    fn: dict | None,
+    valves: dict | None,
+    models: Models,
+    content: str,
+    prompts: dict[str, str],
 ) -> SunoPlan:
-    """Steps that bring the function and model to the repo's versions. Raises Foreign."""
-    for obj, what in ((fn, f"function {FUNCTION_ID}"), (model, f"model {MODEL_ID}")):
+    """Steps that bring the function and both models to the repo's versions. Raises Foreign.
+
+    `models` and `prompts` are keyed by model ID (`SPECS`); a missing model is None.
+    """
+    objs = [(fn, f"function {FUNCTION_ID}")]
+    objs += [(models.get(sp.id), f"model {sp.id}") for sp in SPECS]
+    for obj, what in objs:
         if obj is not None and not is_managed(obj):
             raise Foreign(
                 f"{what} already exists and was not made by OWH; rename or delete it in Open "
                 "WebUI first (OWH never changes objects it did not create)"
             )
-    p = SunoPlan(function_form=function_form(content), model_form=model_form(prompt))
+    p = SunoPlan(
+        function_form=function_form(content),
+        model_forms={sp.id: model_form(sp, prompts[sp.id]) for sp in SPECS},
+    )
     f = f"function {FUNCTION_ID}"
     if fn is None:
         p.steps.append((f, "create", ""))
@@ -183,42 +255,48 @@ def plan_install(
             p.steps.append((f, "make not global", ""))
         if valves_differ(valves):
             p.steps.append((f, "set valves", json.dumps(VALVES, sort_keys=True)))
-    m = f"model {MODEL_ID}"
-    if model is None:
-        p.steps.append((m, "create", f"base {BASE_MODEL}, filter {FUNCTION_ID}"))
-    else:
-        diff = model_differs(model, p.model_form)
-        if diff:
-            p.steps.append((m, "update", ", ".join(diff)))
+    for sp in SPECS:
+        m, row = f"model {sp.id}", models.get(sp.id)
+        if row is None:
+            detail = f"base {sp.base}, " + (
+                f"filter {', '.join(sp.filter_ids)}" if sp.filter_ids else "no filter"
+            )
+            p.steps.append((m, "create", detail))
+        else:
+            diff = model_differs(row, p.model_forms[sp.id])
+            if diff:
+                p.steps.append((m, "update", ", ".join(diff)))
     p.valves = dict(VALVES)
     return p
 
 
 def plan_remove(
-    fn: dict | None, valves: dict | None, model: dict | None, before: dict | None
+    fn: dict | None, valves: dict | None, models: Models, before: dict | None
 ) -> SunoPlan:
-    """Steps that take the function and model back to the snapshot's `before`.
+    """Steps that take the function and both models back to the snapshot's `before`.
 
-    `before` is {"function", "valves", "model"} from the earliest suno snapshot (None if
-    there is none, which counts as "neither existed"). Only OWH-managed objects are touched.
+    `before` is {"function", "valves", "model", "lyric_model"} from the earliest suno snapshot
+    (None if there is none, which counts as "nothing existed"). A 07b-era snapshot has no
+    `lyric_model` key: the Lyric Writer did not exist then. Only OWH-managed objects are
+    touched, and the models go before the function they may use.
     """
     before = before or {}
     p = SunoPlan()
-    m, f = f"model {MODEL_ID}", f"function {FUNCTION_ID}"
-    prior_model, prior_fn = before.get("model"), before.get("function")
+    for sp in SPECS:
+        m, row, prior = f"model {sp.id}", models.get(sp.id), before.get(sp.before_key)
+        if row is not None and not is_managed(row):
+            p.notes.append(f"{m} was not made by OWH; left alone")
+        elif prior is None:
+            if row is not None:
+                p.steps.append((m, "delete", ""))
+        else:
+            p.model_forms[sp.id] = form_of_model(prior)
+            if row is None:
+                p.steps.append((m, "create", "restore the prior version"))
+            elif model_differs(row, p.model_forms[sp.id]):
+                p.steps.append((m, "update", "restore the prior version"))
 
-    if model is not None and not is_managed(model):
-        p.notes.append(f"{m} was not made by OWH; left alone")
-    elif prior_model is None:
-        if model is not None:
-            p.steps.append((m, "delete", ""))
-    else:
-        p.model_form = form_of_model(prior_model)
-        if model is None:
-            p.steps.append((m, "create", "restore the prior version"))
-        elif model_differs(model, p.model_form):
-            p.steps.append((m, "update", "restore the prior version"))
-
+    f, prior_fn = f"function {FUNCTION_ID}", before.get("function")
     if fn is not None and not is_managed(fn):
         p.notes.append(f"{f} was not made by OWH; left alone")
     elif prior_fn is None:
@@ -261,18 +339,26 @@ def form_of_function(row: dict) -> dict:
 def status_report(
     fn: dict | None,
     valves: dict | None,
-    model: dict | None,
+    models: Models,
     listed: list[dict],
     content: str,
-    prompt: str,
-    excluded: bool,
+    prompts: dict[str, str],
+    excluded: dict[str, bool],
 ) -> dict:
-    """What `suno status` shows; `problems` is empty when everything is as `install` leaves it."""
+    """What `suno status` shows; `problems` is empty when everything is as `install` leaves it.
+
+    `models`, `prompts` and `excluded` are keyed by model ID.
+    """
     ids = {str(m.get("id")) for m in listed}
-    r: dict = {"carbon_listed": BASE_MODEL in ids, "model_listed": MODEL_ID in ids}
+    r: dict = {
+        "carbon_listed": BASE_MODEL in ids,
+        "lyric_base_listed": LYRIC_BASE in ids,
+        "model_listed": MODEL_ID in ids,
+    }
     problems = []
-    if not r["carbon_listed"]:
-        problems.append(f"{BASE_MODEL} is not in the model list (run `apply`)")
+    for base in dict.fromkeys(sp.base for sp in SPECS):
+        if base not in ids:
+            problems.append(f"{base} is not in the model list (run `apply`)")
     if fn is None:
         r["function"] = None
         problems.append(f"function {FUNCTION_ID} is not installed")
@@ -297,31 +383,40 @@ def status_report(
             problems.append(f"function {FUNCTION_ID} differs from the repo (run `suno install`)")
         if valves_differ(valves):
             problems.append(f"function {FUNCTION_ID} valves differ from {VALVES}")
-    if model is None:
-        r["model"] = None
-        problems.append(f"model {MODEL_ID} is not installed")
-    else:
-        meta = model.get("meta") or {}
-        r["model"] = {
-            "managed": is_managed(model),
-            "name": model.get("name"),
-            "base": model.get("base_model_id"),
-            "filter_attached": FUNCTION_ID in (meta.get("filterIds") or []),
-            "web_search_excluded": excluded,
-            "matches_repo": not model_differs(model, model_form(prompt)),
+    r["models"] = {}
+    for sp in SPECS:
+        row = models.get(sp.id)
+        if row is None:
+            r["models"][sp.id] = None
+            problems.append(f"model {sp.id} is not installed")
+            if not excluded.get(sp.id):
+                problems.append(f"{sp.id} is not on the web-search exclusion list")
+            continue
+        meta = row.get("meta") or {}
+        filters = list(meta.get("filterIds") or [])
+        caps = meta.get("capabilities") or {}
+        mm = r["models"][sp.id] = {
+            "managed": is_managed(row),
+            "name": row.get("name"),
+            "base": row.get("base_model_id"),
+            "filters": filters,
+            "capabilities_on": sorted(k for k, v in caps.items() if v),
+            "listed": sp.id in ids,
+            "web_search_excluded": bool(excluded.get(sp.id)),
+            "matches_repo": not model_differs(row, model_form(sp, prompts[sp.id])),
         }
-        mm = r["model"]
         if not mm["managed"]:
-            problems.append(f"model {MODEL_ID} was not made by OWH")
-        if mm["base"] != BASE_MODEL:
-            problems.append(f"model {MODEL_ID} is based on {mm['base']}, not {BASE_MODEL}")
-        if not mm["filter_attached"]:
-            problems.append(f"model {MODEL_ID} does not have the {FUNCTION_ID} filter")
+            problems.append(f"model {sp.id} was not made by OWH")
+        if mm["base"] != sp.base:
+            problems.append(f"model {sp.id} is based on {mm['base']}, not {sp.base}")
+        if filters != list(sp.filter_ids):
+            want = f"the {', '.join(sp.filter_ids)} filter" if sp.filter_ids else "no filter"
+            problems.append(f"model {sp.id} must have {want} (has {filters or 'none'})")
         if not mm["matches_repo"]:
-            problems.append(f"model {MODEL_ID} differs from the repo (run `suno install`)")
-        if not r["model_listed"]:
-            problems.append(f"model {MODEL_ID} is not in the model list")
-    if not excluded:
-        problems.append(f"{MODEL_ID} is not on the web-search exclusion list")
+            problems.append(f"model {sp.id} differs from the repo (run `suno install`)")
+        if not mm["listed"]:
+            problems.append(f"model {sp.id} is not in the model list")
+        if not mm["web_search_excluded"]:
+            problems.append(f"{sp.id} is not on the web-search exclusion list")
     r["problems"] = problems
     return r

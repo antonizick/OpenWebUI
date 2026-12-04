@@ -10,7 +10,9 @@ rehearsal's snapshot is never used to "restore" the live instance.
 `kind` and are `apply` snapshots.
 
 `suno install` writes snapshots of `kind` "suno" (Phase 07b): the prior Suno function (with its
-code and valves) and the prior Suno model, or null where they did not exist.
+code and valves) and the prior Suno model, or null where they did not exist. Since Phase 07c
+`before` also has `lyric_model` (the prior Suno Lyric Writer); a 07b-era snapshot without that
+key is still valid and means the Lyric Writer did not exist.
 """
 
 from __future__ import annotations

@@ -1,10 +1,13 @@
-"""Phase 07b rehearsal on the throwaway testbed (the live image, v0.13.5 on 2026-12-02).
+"""Phase 07b/07c rehearsal on the throwaway testbed (the live image, v0.13.5 on 2026-12-02).
 
 `apply` (the shipped 12-ID allowlist, fake OpenRouter) -> an MP3 attached to a plain
 `OR.google/gemini-4-hydrogen` chat (the "before": no audio reaches the model) -> `suno install`
 -> no-op -> `status` -> the same MP3 attached to Suno Style Writer (exactly one input_audio
-part, mp3, no transcript) -> a follow-up turn (no audio) -> `suno remove` (rows back
-byte-for-byte) -> `install` -> the global `remove` (everything back). Runs only with
+part, mp3, no transcript) -> a follow-up turn (no audio) -> the same chat switched to Suno
+Lyric Writer in the UI's follow-up shape (its prompt and the earlier answer, no audio, no
+transcript, no <source>/<attached_files>, no tools; a plain DeepSeek chat as the control)
+-> `suno remove` (rows back byte-for-byte) -> `install` -> the global `remove` (everything
+back) -> a 07b-era install and snapshot upgraded and undone to pristine. Runs only with
 OWH_TESTBED=1 (`make test-testbed`); always removes the testbed. The one real Carbon call is
 manual (findings §10).
 """
@@ -113,7 +116,7 @@ def test_suno_rehearsal(bed, tmp_path, monkeypatch, capsys):
     (config / "openrouter.key").write_text(FAKE_KEY + "\n")
     (config / "openrouter.key").chmod(0o600)
     ids = allowlist.load(cli.REPO_ALLOWLIST)
-    assert len(ids) == 12 and suno.CARBON in ids
+    assert len(ids) == 12 and suno.CARBON in ids and suno.LYRIC_UPSTREAM in ids
     evidence: dict = {}
 
     with FakeOpenRouter() as orr:
@@ -133,7 +136,7 @@ def test_suno_rehearsal(bed, tmp_path, monkeypatch, capsys):
         code, out = run("apply")
         assert code == 0, out
         listed = {m["id"] for m in api("GET", "/api/models")["data"]}
-        assert suno.BASE_MODEL in listed
+        assert suno.BASE_MODEL in listed and suno.LYRIC_BASE in listed
 
         # --- an MP3 upload goes through the local Whisper; wait for its processing ---
         tone = make_tone(tmp_path)
@@ -231,6 +234,58 @@ def test_suno_rehearsal(bed, tmp_path, monkeypatch, capsys):
         )
         assert orr.chats[-1]["audio"] == [], orr.chats[-1]["audio"]
 
+        # --- Phase 07c: the same chat switched to Suno Lyric Writer (findings §11.1). The
+        # history holds Style Writer's answer; the request's files still list the MP3. ---
+        style_answer = (
+            "**Analysis**\n- Vocal phrasing: 11 to 13 syllables per bar\n\n**Style**\n"
+            "```\nslow folk rock, 74 BPM, warm baritone\n```"
+        )
+        switch = [
+            {"role": "user", "content": "Write the Suno style."},
+            {"role": "assistant", "content": style_answer},
+            {"role": "user", "content": "Now let's write the lyric."},
+        ]
+
+        def follow_up(model: str) -> dict:
+            api(
+                "POST",
+                "/api/chat/completions",
+                {
+                    "model": model,
+                    "stream": False,
+                    "messages": switch,
+                    "files": [item],
+                    "user_message": {
+                        "id": str(uuid.uuid4()),
+                        "role": "user",
+                        "content": switch[-1]["content"],
+                    },
+                },
+            )
+            return orr.chats[-1]
+
+        lyr = follow_up(suno.LYRIC_ID)
+        assert lyr["model"] == suno.LYRIC_UPSTREAM
+        assert lyr["audio"] == [] and lyr["tools"] == []
+        texts = json.dumps([m["content"] for m in lyr["messages"]])
+        assert "<source" not in texts and "<attached_files>" not in texts
+        assert "owh-tone.mp3" not in texts
+        if transcript:
+            assert transcript not in texts
+        system = [m for m in lyr["messages"] if m["role"] == "system"]
+        assert system and "Stage 0" in json.dumps(system[0]["content"])
+        assert "11 to 13 syllables per bar" in texts  # Style Writer's answer is in the history
+        evidence["lyric_switch"] = lyr
+        # The control: the same request on the plain base model (default capabilities).
+        ctrl = follow_up(suno.LYRIC_BASE)
+        ctrl_texts = json.dumps([m["content"] for m in ctrl["messages"]])
+        evidence["control_plain_deepseek"] = {
+            "tools": ctrl["tools"],
+            "attached_files_tag": "<attached_files>" in ctrl_texts,
+            "source_tag": "<source" in ctrl_texts,
+            "file_name": "owh-tone.mp3" in ctrl_texts,
+        }
+
         # --- no attachment at all: the request carries no audio (the prompt says so) ---
         got3 = chat(suno.MODEL_ID, [{"role": "user", "content": "Style please."}])
         assert got3["audio"] == []
@@ -249,6 +304,32 @@ def test_suno_rehearsal(bed, tmp_path, monkeypatch, capsys):
         assert out.index("model owh-suno-style-writer delete") < out.index(
             "restoring the connection"
         )
+        final = db()
+        assert final["function"] == pristine["function"]
+        assert final["model"] == pristine["model"]
+        assert dict(map(tuple, final["config"])) == dict(map(tuple, pristine["config"]))
+
+        # --- 07b-era compatibility: one model and a snapshot without lyric_model ---
+        code, out = run("apply")
+        assert code == 0, out
+        rows_pre_suno = db()
+        code, out = run("suno", "install")
+        assert code == 0, out
+        api("POST", "/api/v1/models/model/delete", {"id": suno.LYRIC_ID})
+        state = tmp_path / "state" / "snapshots"
+        for p in state.glob("*.json"):
+            data = json.loads(p.read_text())
+            if data.get("kind") == "suno" and "lyric_model" in data["before"]:
+                del data["before"]["lyric_model"]
+                p.write_text(json.dumps(data))
+        code, out = run("suno", "install")
+        assert code == 0 and "model owh-suno-lyric-writer create" in out, out
+        code, out = run("suno", "remove")
+        assert code == 0, out
+        assert db()["model"] == rows_pre_suno["model"]
+        assert db()["function"] == []
+        code, out = run("remove")
+        assert code == 0, out
         final = db()
         assert final["function"] == pristine["function"]
         assert final["model"] == pristine["model"]
