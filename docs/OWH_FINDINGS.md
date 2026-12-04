@@ -370,6 +370,17 @@ The prompt now opens with "How the session moves": one stage per reply, forward 
 
 Cost $0.0094. A first run had one miss: the pick turn's last line was a question, not a "Next:" line. The prompt now requires every gate line to start with "Next:".
 
+### 11.6 Live, after the walk-through fix (Nick, 2026-12-03)
+Read-only check of the live DB (`mode=ro`, throwaway container, nothing copied):
+
+| Check | Result |
+|---|---|
+| Nick re-ran `suno install` from the phase worktree | Lyric Writer updated 2026-12-03 10:26 CST; its stored prompt contains "How the session moves"; Style Writer unchanged since 06:20 CST (already had "Vocal phrasing") |
+| No-style check: a fresh chat with Suno Lyric Writer and no style (10:56 CST) | One reply: "I don't see a Suno style yet …", a status line and a "Next:" line; no brief, no lyric. $0.0006 (3,196 prompt tokens). Nick: "I did the no style check and it passed." |
+| Nick continued the 06:31 chat before the re-install (10:08–10:23 CST, the old prompt) | 6 more Lyric Writer turns, $0.0147, 0 audio tokens |
+
+The 14 Lyric Writer turns in Nick's first song chat cost $0.0373 in all. Nick gave no verdict on a Suno generation in this phase; the plain-language manual `docs/OWH_SUNO-SONGWRITING-MANUAL.md` covers the whole workflow for a non-technical user.
+
 ## Summary of spec impact
 | Spec item | Finding | Action |
 |---|---|---|

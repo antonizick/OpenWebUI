@@ -153,6 +153,8 @@ Run them in a terminal window (hidden password prompt). `on` also fixes a non-im
 The DB backup taken before the live change is `~/.local/share/open-webui-backups/webui.db.20261202-1427.pre-websearch.bak` (0600; same backup command as in "What was run on the live instance" below).
 
 ## Suno style prompts from an MP3
+> **New to this?** [`OWH_SUNO-SONGWRITING-MANUAL.md`](OWH_SUNO-SONGWRITING-MANUAL.md) is a plain-language, step-by-step manual for the whole song workflow (Style Writer → Lyric Writer → Suno), written for someone non-technical. This section and the next are the technical reference.
+
 Since Phase 07b (ADR-0029, ADR-0030), the picker has **Suno Style Writer**. Attach one or more songs and it writes the two things Suno's Custom mode asks for: a **Style** phrase and an **Exclude styles** phrase. Google's Gemini 4 Carbon listens to the actual audio (instruments, tempo, vocals, production), not a transcript.
 
 **How to use it**
@@ -202,7 +204,7 @@ Since Phase 07c (ADR-0032, ADR-0033), the picker also has **Suno Lyric Writer**.
 
 Without a style in the chat, it asks you to paste one or run Style Writer first; it does not invent one. If you ask to write the lyric first, it says so and writes the Style from the brief in the pack.
 
-**What it costs:** about 0.3¢ per turn. Your first real session (pick-up, brief, pitches, lyric, four rewrite rounds, pack: eight turns) cost **$0.0226**, and every turn had 0 audio tokens (findings §11.4). The Style Writer analysis before it is the expensive part (6–14¢).
+**What it costs:** about 0.3¢ per turn. Your first real session (pick-up, brief, pitches, lyric, four rewrite rounds, pack: eight turns) cost **$0.0226**, and every turn had 0 audio tokens (findings §11.4); with six more rewrite turns the chat's Lyric Writer total was $0.0373 (§11.6). The Style Writer analysis before it is the expensive part (6–14¢).
 
 **What leaves the laptop:** only the chat's text (your messages and the earlier answers, including Style Writer's Analysis) goes to OpenRouter and DeepSeek, under the account default (ADR-0019). **No audio and no transcript:** Lyric Writer has no filter and every capability off, so the earlier MP3 is never re-sent and its local Whisper transcript is never added (shown on the testbed, findings §11.1). It has no web search and accepts no attachments; paste any facts you want into the brief.
 
@@ -375,4 +377,5 @@ Global options go **before** the command: `owh-openrouter --webui-url http://127
 | Web-search image exclusions | `config/web-search-exclude.txt` in the repo |
 | Web-search snapshots | `~/.local/state/owh/snapshots/*.json` with `"kind": "web_search"` (0600; the prior global default and each edited model's prior settings, no key) |
 | Suno Style Writer | `config/suno/system-prompt.md` (instructions), `functions/owh_suno_audio.py` (audio filter) in the repo; snapshots with `"kind": "suno"` (0600; prior filter and models, no key) |
+| Songwriting manual (non-technical) | `docs/OWH_SUNO-SONGWRITING-MANUAL.md` |
 | Suno Lyric Writer | `config/suno/lyric-writer-prompt.md` (instructions) and `LYRIC_UPSTREAM` in `src/owh_openrouter/suno.py` (base model); pack linter `tests/helpers/suno_pack.py` |
